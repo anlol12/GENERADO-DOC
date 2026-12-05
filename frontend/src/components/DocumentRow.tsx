@@ -144,7 +144,7 @@ export default function DocumentRow({
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white">
             <FileText
-              className={`h-5 w-5 ${doc.kind === 'pdf' ? 'text-brand-red' : 'text-primary'}`}
+              className="h-5 w-5 text-brand-red"
               strokeWidth={2}
             />
           </span>
@@ -160,7 +160,7 @@ export default function DocumentRow({
               {doc.name}
             </button>
             <p className="truncate text-[11px] text-[#555]">
-              {doc.fileName} · {doc.kind === 'pdf' ? 'PDF' : 'Word'}
+              {doc.fileName} · PDF
             </p>
           </div>
         </div>

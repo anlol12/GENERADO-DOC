@@ -1,26 +1,20 @@
 // frontend/src/pages/MisDocumentos.tsx
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
   Download,
-  Eraser,
-  ImageUp,
   Mail,
-  PenTool,
   RefreshCw,
 } from 'lucide-react';
-import axios from 'axios';
-import * as pdfjsLib from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { renderAsync } from 'docx-preview';
 import TopHeader from '../components/TopHeader';
 import PageFooter from '../components/PageFooter';
-import { apiFetch } from '../utils/api';
-import type { FieldDataType, DashRule, FieldLabel, MappedBox } from './AdminEditor';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+import { apiFetch, apiFetchBlob } from '../utils/api';
+import { SignaturePad } from '../components/SignaturePad';
+import { renderPdfPages } from '../utils/renderPdfPages';
+import { formatFieldValue } from '../utils/formatFieldValue';
+import { useAutoFit } from '../hooks/useAutoFit';
+import type { FieldLabel, MappedBox } from '../types/editor';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
@@ -35,18 +29,17 @@ async function readServerError(res: Response): Promise<string> {
   return `${res.status}${detail ? ` - ${detail}` : ''}`;
 }
 const PDF_SCALE = 1.5;
-const MIN_FONT = 6;
 
 interface UserDocItem {
   id: string;
   name: string;
   fileName: string;
-  kind: 'pdf' | 'docx';
+  kind: 'pdf';
   modifiedAt: string;
   published: boolean;
   assignedUserId: number | null;
   visto: boolean;
-  adminEmail: string;
+  correoRecepcion: string;
   labels: FieldLabel[];
   boxes: MappedBox[];
   valores?: Record<string, string>;
@@ -70,108 +63,7 @@ interface PageRect {
 }
 
 /* ==================== FORMATEO Y RENDERIZADO ==================== */
-function formatFieldValue(raw: string, dataType: FieldDataType, dashRule: DashRule): string {
-  if (dataType === 'signature') return raw;
 
-  let clean = raw;
-  if (dataType === 'number' || dataType === 'id_card' || dataType === 'phone') {
-    clean = clean.replace(/\D/g, '');
-  } else if (dataType === 'text') {
-    clean = clean.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]/g, '');
-  }
-  if (!clean) return '';
-
-  if (dashRule === 'auto_id') {
-    const digits = clean.slice(0, 9);
-    return digits.length > 8 ? `${digits.slice(0, 8)}-${digits.slice(8)}` : digits;
-  }
-  if (dashRule === 'auto_phone') {
-    const digits = clean.slice(0, 8);
-    return digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
-  }
-  return clean;
-}
-
-async function renderPdfPages(file: File, mount: HTMLElement, isCancelled: () => boolean) {
-  const data = new Uint8Array(await file.arrayBuffer());
-  const pdf = await pdfjsLib.getDocument({ data }).promise;
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-
-  for (let n = 1; n <= pdf.numPages; n++) {
-    if (isCancelled()) return;
-    // Cede el hilo principal entre páginas para no congelar la UI.
-    await new Promise((r) => requestAnimationFrame(r));
-    const page = await pdf.getPage(n);
-    const viewport = page.getViewport({ scale: PDF_SCALE });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(viewport.width * dpr);
-    canvas.height = Math.floor(viewport.height * dpr);
-    canvas.style.width = `${viewport.width}px`;
-    canvas.style.height = `${viewport.height}px`;
-    canvas.style.display = 'block';
-    canvas.style.maxWidth = '100%';
-    canvas.style.height = 'auto';
-
-    const wrap = document.createElement('div');
-    wrap.dataset.pageIndex = String(n);
-    wrap.className = 'mx-auto mb-4 bg-white shadow-md';
-    wrap.style.width = `${viewport.width}px`;
-    wrap.style.height = 'auto';
-    wrap.style.maxWidth = '100%';
-    wrap.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
-    wrap.appendChild(canvas);
-
-    if (isCancelled()) return;
-    mount.appendChild(wrap);
-
-    await page.render({
-      canvas,
-      viewport,
-      transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-    }).promise;
-  }
-}
-
-async function renderDocxPages(file: File, mount: HTMLElement) {
-  const buffer = await file.arrayBuffer();
-  await renderAsync(buffer, mount, undefined, {
-    className: 'docx',
-    inWrapper: true,
-    breakPages: true,
-    ignoreLastRenderedPageBreak: false,
-  });
-
-  const wrapper = mount.querySelector<HTMLElement>('.docx-wrapper');
-  if (wrapper) {
-    wrapper.style.background = 'transparent';
-    wrapper.style.padding = '0';
-  }
-  mount.querySelectorAll<HTMLElement>('section.docx').forEach((section, i) => {
-    section.dataset.pageIndex = String(i + 1);
-    section.style.marginBottom = '16px';
-  });
-}
-
-function useAutoFit(ref: RefObject<HTMLElement | null>, fontMax: number, deps: ReadonlyArray<unknown>) {
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const fits = () => el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1;
-    let lo = MIN_FONT;
-    let hi = Math.max(fontMax, MIN_FONT);
-    el.style.fontSize = `${hi}px`;
-    if (fits()) return;
-    while (hi - lo > 0.5) {
-      const mid = (lo + hi) / 2;
-      el.style.fontSize = `${mid}px`;
-      if (fits()) lo = mid;
-      else hi = mid;
-    }
-    el.style.fontSize = `${lo}px`;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fontMax, ...deps]);
-}
 
 /** Resuelve el valor de una caja: labelId, id del campo definido y respaldo por texto normalizado. */
 function resolveBoxValue(box: MappedBox, values: Record<string, string>, labels: FieldLabel[]): string {
@@ -250,157 +142,11 @@ const LiveReadonlyBox = memo(function LiveReadonlyBox({
   );
 });
 
-function UserSignaturePad({ value, onChange }: { value: string; onChange: (dataUrl: string) => void }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [mode, setMode] = useState<'draw' | 'upload'>('draw');
-  const [isDrawing, setIsDrawing] = useState(false);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 2.2;
-    ctx.strokeStyle = '#0f172a';
-  }, [mode]);
-
-  function getCoords(e: ReactPointerEvent<HTMLCanvasElement>) {
-    const canvas = e.currentTarget;
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) * (canvas.width / rect.width),
-      y: (e.clientY - rect.top) * (canvas.height / rect.height),
-    };
-  }
-
-  function handlePointerDown(e: ReactPointerEvent<HTMLCanvasElement>) {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx) return;
-    const { x, y } = getCoords(e);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    setIsDrawing(true);
-  }
-
-  function handlePointerMove(e: ReactPointerEvent<HTMLCanvasElement>) {
-    if (!isDrawing) return;
-    const ctx = canvasRef.current?.getContext('2d');
-    if (!ctx) return;
-    const { x, y } = getCoords(e);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-  }
-
-  function handlePointerUp() {
-    if (!isDrawing) return;
-    setIsDrawing(false);
-    if (canvasRef.current) onChange(canvasRef.current.toDataURL('image/png'));
-  }
-
-  function clearCanvas() {
-    const canvas = canvasRef.current;
-    if (canvas) canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-    onChange('');
-  }
-
-  function handleImageUpload(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onChange(reader.result);
-    };
-    reader.readAsDataURL(file);
-  }
-
-  return (
-    <div className="flex flex-col gap-2 rounded-[10px] bg-bg-light p-2.5">
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex rounded-[8px] bg-white p-0.5">
-          <button
-            type="button"
-            onClick={() => setMode('draw')}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-[6px] border-none px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-              mode === 'draw' ? 'bg-primary text-white' : 'bg-transparent text-main'
-            }`}
-          >
-            <PenTool className="h-3 w-3" />
-            Dibujar
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('upload')}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-[6px] border-none px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-              mode === 'upload' ? 'bg-primary text-white' : 'bg-transparent text-main'
-            }`}
-          >
-            <ImageUp className="h-3 w-3" />
-            Subir foto
-          </button>
-        </div>
-
-        {value && (
-          <button
-            type="button"
-            onClick={clearCanvas}
-            className="inline-flex cursor-pointer items-center gap-1 border-none bg-transparent text-[11px] font-semibold text-brand-red hover:underline"
-          >
-            <Eraser className="h-3 w-3" />
-            Limpiar
-          </button>
-        )}
-      </div>
-
-      {mode === 'draw' ? (
-        <div className="relative overflow-hidden rounded-[8px] border border-dashed border-muted/40 bg-white">
-          <canvas
-            ref={canvasRef}
-            width={300}
-            height={90}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            className="block h-[90px] w-full cursor-crosshair touch-none"
-          />
-          {!value && (
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-muted/70">
-              Dibuja tu firma aquí con el cursor
-            </span>
-          )}
-        </div>
-      ) : (
-        <label className="flex h-[90px] cursor-pointer flex-col items-center justify-center gap-1 rounded-[8px] border border-dashed border-primary/40 bg-white p-2 text-center hover:bg-primary/5">
-          {value && value.startsWith('data:image/') ? (
-            <img src={value} alt="Vista previa firma" className="max-h-[70px] object-contain" />
-          ) : (
-            <>
-              <ImageUp className="h-5 w-5 text-primary" />
-              <span className="text-[11px] font-medium text-muted">
-                Haz clic para subir foto de firma (.png, .jpg)
-              </span>
-            </>
-          )}
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={handleImageUpload}
-            className="hidden"
-          />
-        </label>
-      )}
-    </div>
-  );
-}
 
 /* ==================== COMPONENTE PRINCIPAL ==================== */
 export default function MisDocumentos() {
-  const usuarioRaw = localStorage.getItem('usuario');
-  const usuario = usuarioRaw ? JSON.parse(usuarioRaw) : null;
+  const usuario = useMemo(() => { const raw = localStorage.getItem('usuario'); return raw ? JSON.parse(raw) : null; }, []);
 
   const [documents, setDocuments] = useState<UserDocItem[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -412,8 +158,7 @@ export default function MisDocumentos() {
   const [formValues, setFormValues] = useState<Record<string, string>>({});
 
   // Correo del administrador oculto por defecto y correo del usuario editable
-  const [adminEmail, setAdminEmail] = useState('');
-  const [userEmail, setUserEmail] = useState(usuario?.email ?? '');
+  const [correoRecepcion, setCorreoRecepcion] = useState('');
   const [sendingMail, setSendingMail] = useState(false);
   const [mailSentNotice, setMailSentNotice] = useState('');
   const [generatedUrl, setGeneratedUrl] = useState('');
@@ -469,7 +214,6 @@ export default function MisDocumentos() {
 
   // Solo el id y el tipo disparan el render: escribir en formValues o refrescar metadatos no repinta el visor.
   const selectedDocId = selectedDoc?.id ?? null;
-  const selectedDocKind = selectedDoc?.kind ?? null;
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -485,12 +229,7 @@ export default function MisDocumentos() {
 
     (async () => {
       try {
-        if (selectedDocKind === 'pdf') {
-          await renderPdfPages(docFile, mount, () => cancelled);
-        } else {
-          await renderDocxPages(docFile, mount);
-        }
-        if (!cancelled) measurePages();
+        await renderPdfPages(docFile, mount, () => cancelled, PDF_SCALE);        if (!cancelled) measurePages();
       } catch (err) {
         console.error(err);
       }
@@ -500,7 +239,7 @@ export default function MisDocumentos() {
       cancelled = true;
       mount.remove();
     };
-  }, [docFile, selectedDocId, selectedDocKind, measurePages]);
+  }, [docFile, selectedDocId, measurePages]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -528,8 +267,11 @@ export default function MisDocumentos() {
     }
   }
 
+  const loadRequestId = useRef(0);
   async function handleSelectDocument(doc: UserDocItem) {
+    const requestId = ++loadRequestId.current;
     if (selectedDoc && selectedDoc.id !== doc.id) await flushDraft();
+    if (requestId !== loadRequestId.current) return;
     setSelectedDoc(doc);
     setDocFile(null);
     dirtyRef.current = false;
@@ -540,8 +282,7 @@ export default function MisDocumentos() {
     setCompleted(!!doc.completado);
     setGeneratedUrl('');
     setErrorNotice('');
-    setAdminEmail(doc.adminEmail || import.meta.env.VITE_ADMIN_EMAIL || 'admin@prueba.com');
-    setUserEmail(usuario?.email || '');
+    setCorreoRecepcion(doc.correoRecepcion || '');
     setLoadingDocFile(true);
 
     if (!doc.visto) {
@@ -561,13 +302,11 @@ export default function MisDocumentos() {
       }
       const blob = await fileRes.blob();
       const fileName = doc.fileName || `${doc.name}.${doc.kind || 'pdf'}`;
-      setDocFile(new File([blob], fileName, { type: blob.type }));
+      if (requestId === loadRequestId.current) setDocFile(new File([blob], fileName, { type: blob.type }));
     } catch (err) {
-      setErrorNotice(
-        err instanceof Error ? err.message : 'No se pudo descargar el documento desde el servidor.',
-      );
+      if (requestId === loadRequestId.current) setErrorNotice(err instanceof Error ? err.message : 'No se pudo descargar el documento desde el servidor.');
     } finally {
-      setLoadingDocFile(false);
+      if (requestId === loadRequestId.current) setLoadingDocFile(false);
     }
   }
 
@@ -667,6 +406,8 @@ export default function MisDocumentos() {
       /* nunca bloquear la salida por un fallo al guardar */
     } finally {
       dirtyRef.current = false;
+      loadRequestId.current++; // descarta descargas en curso
+      setLoadingDocFile(false);
       window.history.replaceState({}, '', '/mis-documentos');
       setSelectedDoc(null);
       setDocFile(null);
@@ -693,9 +434,6 @@ export default function MisDocumentos() {
       const data = await apiFetch<{ ok: boolean; message: string; archivo_generado_url: string; fecha_completado: string }>(
         `/api/usuario/documentos/${encodeURIComponent(selectedDoc.id)}/finalizar-y-enviar`,
         { method: 'POST', body: JSON.stringify({
-            usuario_id: usuario.id,
-            correo_usuario: userEmail,
-            correo_admin: adminEmail,
             valores: formValues,
           }) },
       );
@@ -716,8 +454,8 @@ export default function MisDocumentos() {
     setDownloading(true);
     setErrorNotice('');
     try {
-      const res = await axios.get<Blob>(`${API_URL}${generatedUrl}`, { responseType: 'blob' });
-      const blobUrl = window.URL.createObjectURL(res.data);
+      const blob = await apiFetchBlob(generatedUrl);
+      const blobUrl = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = blobUrl;
       link.download = `${selectedDoc.name.replace(/[^\w\- ]+/g, '').trim() || 'documento'}_completado.pdf`;
@@ -850,7 +588,7 @@ export default function MisDocumentos() {
                           <label className={`text-xs font-semibold ${missingFields.includes(field.id) ? 'text-brand-red' : 'text-main'}`}>{field.name}{missingFields.includes(field.id) && ' · requerido'}</label>
 
                           {field.dataType === 'signature' ? (
-                            <UserSignaturePad
+                            <SignaturePad
                               value={formValues[field.id] ?? ''}
                               onChange={(dataUrl) => handleInputChange(field, dataUrl)}
                             />
@@ -882,7 +620,7 @@ export default function MisDocumentos() {
                     <h3 className="text-sm font-bold text-main">Finalizar documento</h3>
                   </div>
                   <p className="mb-3 text-[11px] text-muted">
-                    Ingresa el correo donde deseas recibir el documento completado (por defecto aparece el tuyo):
+                    El documento se enviará a tu correo de cuenta y a la bandeja de la empresa:
                   </p>
 
                   {completed ? <div className="space-y-3"><div className="flex items-start gap-2 rounded-[10px] bg-green-50 p-3 text-sm font-semibold text-green-700"><CheckCircle2 className="h-5 w-5 shrink-0"/><span>Documento completado y enviado. {mailSentNotice}</span></div>{generatedUrl && <button type="button" onClick={() => void handleDownloadGenerated()} disabled={downloading} className="inline-flex w-full items-center justify-center gap-2 rounded-[20px] border border-primary bg-white px-4 py-2.5 text-xs font-semibold text-primary"><Download className="h-3.5 w-3.5"/>{downloading?'Descargando…':'Descargar copia'}</button>}</div> : <div className="flex flex-col gap-3">
@@ -890,9 +628,8 @@ export default function MisDocumentos() {
                       Correo de destino
                       <input
                         type="email"
-                        required
-                        value={userEmail}
-                        onChange={(e) => setUserEmail(e.target.value)}
+                        readOnly
+                        value={usuario?.email || ''}
                         placeholder="tucorreo@ejemplo.com"
                         className="w-full rounded-[10px] bg-bg-light px-3 py-2 text-xs font-medium text-main outline-none focus:ring-2 focus:ring-primary/40"
                       />
@@ -953,7 +690,7 @@ export default function MisDocumentos() {
             </div>
           </>
         )}
-        {confirmSend && selectedDoc && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><section role="dialog" aria-modal="true" aria-labelledby="confirm-send-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[20px] bg-white p-6 shadow-xl"><h2 id="confirm-send-title" className="mb-2 text-xl font-bold text-main">Confirmar envío</h2><p className="mb-4 text-sm text-muted">El documento se generará y se enviará por correo.</p><form onSubmit={(e)=>void handleSendEmails(e)} className="space-y-4"><label className="block text-xs font-semibold text-muted">Tu correo<input required type="email" value={userEmail} onChange={e=>setUserEmail(e.target.value)} className="mt-1 w-full rounded-[10px] bg-bg-light px-3 py-2.5 text-sm text-main"/></label><label className="block text-xs font-semibold text-muted">Correo del administrador (CC)<input readOnly value={adminEmail} className="mt-1 w-full rounded-[10px] bg-bg-light px-3 py-2.5 text-sm text-muted"/></label><div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={()=>setConfirmSend(false)} className="rounded-[20px] bg-bg-light px-4 py-2.5 text-xs font-semibold text-main">Cancelar</button><button disabled={sendingMail} className="rounded-[20px] bg-primary px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60">{sendingMail?'Generando y enviando documento…':'Confirmar y enviar documento'}</button></div></form></section></div>}
+        {confirmSend && selectedDoc && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"><section role="dialog" aria-modal="true" aria-labelledby="confirm-send-title" className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[20px] bg-white p-6 shadow-xl"><h2 id="confirm-send-title" className="mb-2 text-xl font-bold text-main">Confirmar envío</h2><p className="mb-4 text-sm text-muted">El documento se generará y se enviará por correo.</p><form onSubmit={(e)=>void handleSendEmails(e)} className="space-y-4"><label className="block text-xs font-semibold text-muted">Tu correo<input readOnly type="email" value={usuario?.email || ''} className="mt-1 w-full rounded-[10px] bg-bg-light px-3 py-2.5 text-sm text-main"/></label><label className="block text-xs font-semibold text-muted">Correo de recepción de la empresa<input readOnly value={correoRecepcion} className="mt-1 w-full rounded-[10px] bg-bg-light px-3 py-2.5 text-sm text-muted"/></label><div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={()=>setConfirmSend(false)} className="rounded-[20px] bg-bg-light px-4 py-2.5 text-xs font-semibold text-main">Cancelar</button><button disabled={sendingMail} className="rounded-[20px] bg-primary px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60">{sendingMail?'Generando y enviando documento…':'Confirmar y enviar documento'}</button></div></form></section></div>}
       </main>
 
       <PageFooter />

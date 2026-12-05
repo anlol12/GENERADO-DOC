@@ -5,8 +5,7 @@ import PageFooter from '../components/PageFooter';
 import { fetchPublicDocuments } from '../store/documentStore';
 import type { DocItem } from '../store/documentStore';
 import { formatModified } from '../utils/formatDate';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+import { apiFetch } from '../utils/api';
 
 /** Crea la copia personal de la plantilla y abre esa copia en Mis Documentos. */
 async function startFromTemplate(templateId: string): Promise<void> {
@@ -14,12 +13,7 @@ async function startFromTemplate(templateId: string): Promise<void> {
   const usuario = raw ? JSON.parse(raw) : null;
   if (!usuario?.id) throw new Error('Tu sesión expiró. Inicia sesión nuevamente.');
 
-  const res = await fetch(
-    `${API_URL}/api/usuario/${usuario.id}/documentos/iniciar/${encodeURIComponent(templateId)}`,
-    { method: 'POST' },
-  );
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || 'No se pudo iniciar el documento');
+  const data = await apiFetch<{ id: string }>(`/api/usuario/${usuario.id}/documentos/iniciar/${encodeURIComponent(templateId)}`, { method: 'POST' });
   window.location.assign(`/mis-documentos?doc=${encodeURIComponent(data.id)}`);
 }
 
@@ -108,11 +102,11 @@ export default function Inicio() {
                     className="flex w-full cursor-pointer items-center gap-3 rounded-[10px] border-none bg-transparent px-3 py-2 text-left text-sm font-semibold text-main transition-colors hover:bg-bg-light"
                   >
                     <FileText
-                      className={`h-4 w-4 shrink-0 ${d.kind === 'pdf' ? 'text-brand-red' : 'text-primary'}`}
+                      className={`h-4 w-4 shrink-0 text-brand-red`}
                     />
                     <span className="truncate">{d.name}</span>
                     <span className="ml-auto text-[11px] font-medium text-muted">
-                      {d.kind === 'pdf' ? 'PDF' : 'DOCX'}
+                      PDF
                     </span>
                   </button>
                 </li>
@@ -153,22 +147,22 @@ export default function Inicio() {
                   <div className="flex h-[170px] items-center justify-center bg-white/60">
                     <div className="relative flex h-[130px] w-[100px] flex-col items-center justify-center gap-2 rounded-[6px] bg-white shadow-md transition-transform duration-200 group-hover:-translate-y-1">
                       <FileText
-                        className={`h-9 w-9 ${d.kind === 'pdf' ? 'text-brand-red' : 'text-primary'}`}
+                        className={`h-9 w-9 text-brand-red`}
                         strokeWidth={1.8}
                       />
                       <span
                         className={`rounded px-2 py-0.5 text-[10px] font-bold text-white ${
-                          d.kind === 'pdf' ? 'bg-brand-red' : 'bg-primary'
+                          'bg-brand-red'
                         }`}
                       >
-                        {d.kind === 'pdf' ? 'PDF' : 'DOCX'}
+                        PDF
                       </span>
                     </div>
                   </div>
                   <div className="px-4 py-3">
                     <p className="truncate text-sm font-semibold text-main">{d.name}</p>
                     <p className="mt-0.5 text-[11px] font-medium text-muted">
-                      {d.kind === 'pdf' ? 'PDF' : 'Word'} · {formatModified(d.modifiedAt)}
+                      PDF · {formatModified(d.modifiedAt)}
                     </p>
                   </div>
                 </button>

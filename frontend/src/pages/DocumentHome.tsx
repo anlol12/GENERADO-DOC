@@ -158,7 +158,7 @@ export default function DocumentHome() {
           </span>
           <span className="text-lg font-semibold text-main">Subir un documento</span>
           <span className="text-xs font-medium text-muted">
-            Haz clic o arrastra aquí un archivo PDF o Word (.docx)
+            Haz clic o arrastra aquí un archivo PDF
           </span>
         </button>
 

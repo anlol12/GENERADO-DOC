@@ -2,8 +2,7 @@
 import { MessageSquare, X } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { apiFetch } from '../utils/api';
-type Estado='abierto'|'en_revision'|'resuelto'|'cerrado';type Prioridad='baja'|'media'|'alta'|'urgente';
-interface Ticket{id:number;usuario_id:number;nombre_usuario:string;email_usuario:string;categoria:string;prioridad:Prioridad;documento_relacionado_id:number|null;asunto:string;descripcion:string;captura_base64:string|null;estado:Estado;respuesta_admin:string|null;fecha_creacion:string;fecha_actualizacion:string}
+import type { Estado, Ticket } from '../types/help';
 const labels:Record<Estado,string>={abierto:'Abierto',en_revision:'En revisión',resuelto:'Resuelto',cerrado:'Cerrado'};
 export default function Reportes(){const[tickets,setTickets]=useState<Ticket[]>([]);const[estado,setEstado]=useState('');const[prioridad,setPrioridad]=useState('');const[selected,setSelected]=useState<Ticket|null>(null);const[reply,setReply]=useState('');const[error,setError]=useState('');const[loading,setLoading]=useState(true);const[busy,setBusy]=useState(false);
  async function load(){setLoading(true);try{const params=new URLSearchParams();if(estado)params.set('estado',estado);if(prioridad)params.set('prioridad',prioridad);setTickets(await apiFetch<Ticket[]>(`/api/admin/ayuda/tickets?${params.toString()}`));setError('');}catch(e){setError((e as Error).message);}finally{setLoading(false);}}

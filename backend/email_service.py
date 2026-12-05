@@ -1,5 +1,8 @@
 ﻿import logging
 import os
+import ssl
+import html as html_module
+import re
 import smtplib
 from email.message import EmailMessage
 from pathlib import Path
@@ -9,6 +12,12 @@ from dotenv import load_dotenv
 
 load_dotenv()
 logger = logging.getLogger(__name__)
+
+def escape_html(value):
+    return html_module.escape(str(value or ""), quote=True)
+
+def clean_subject(value):
+    return re.sub(r"[\r\n]+", " ", str(value or "")).strip()
 
 
 class EmailService:
@@ -25,7 +34,7 @@ class EmailService:
             logger.info("[Email dev] To=%s Subject=%s HTML=%s", to, subject, html)
             return False
         msg = EmailMessage()
-        msg["Subject"] = subject
+        msg["Subject"] = clean_subject(subject)
         msg["From"] = self.sender
         msg["To"] = to
         msg.set_content("Este mensaje requiere un cliente compatible con HTML.")
@@ -35,7 +44,7 @@ class EmailService:
             data = path.read_bytes()
             msg.add_attachment(data, maintype="application", subtype="pdf", filename=path.name)
         with smtplib.SMTP(self.host, self.port, timeout=20) as smtp:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
             if self.user:
                 smtp.login(self.user, self.password or "")
             smtp.send_message(msg)
@@ -43,11 +52,11 @@ class EmailService:
 
     def send_document_completed(self, recipients: Iterable[str], doc_name: str, sent_at: str, pdf_path: str) -> dict:
         """Envía el PDF terminado a cada destinatario (sin duplicados). Devuelve {correo: enviado}; un fallo no corta los demás."""
-        html = f"<html><body><h2>Documento completado</h2><p>Documento: {doc_name}</p><p>Fecha y hora: {sent_at}</p></body></html>"
+        html = f"<html><body><h2>Documento completado</h2><p>Documento: {escape_html(doc_name)}</p><p>Fecha y hora: {escape_html(sent_at)}</p></body></html>"
         resultado = {}
         for to in dict.fromkeys(r.strip() for r in recipients if r and r.strip()):
             try:
-                resultado[to] = bool(self.send_email(to, f"Documento completado: {doc_name}", html, [pdf_path]))
+                resultado[to] = bool(self.send_email(to, clean_subject(f"Documento completado: {doc_name}"), html, [pdf_path]))
             except Exception:
                 logger.exception("No se pudo enviar el documento a %s", to)
                 resultado[to] = False

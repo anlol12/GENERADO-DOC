@@ -1,15 +1,15 @@
 // frontend/src/App.tsx
-import { useEffect, useState } from 'react';
-import Login from './pages/Login';
-import Inicio from './pages/Inicio';
-import MisDocumentos from './pages/MisDocumentos';
-import Ayuda from './pages/Ayuda';
-import Resumen from './pages/Resumen';
-import DocumentHome from './pages/DocumentHome';
-import AdminEditor from './pages/AdminEditor';
-import Usuarios from './pages/Usuarios';
-import Reportes from './pages/Reportes';
-import Configuracion from './pages/Configuracion';
+import { lazy, Suspense, useEffect, useState } from 'react';
+const Login = lazy(() => import('./pages/Login'));
+const Inicio = lazy(() => import('./pages/Inicio'));
+const MisDocumentos = lazy(() => import('./pages/MisDocumentos'));
+const Ayuda = lazy(() => import('./pages/Ayuda'));
+const Resumen = lazy(() => import('./pages/Resumen'));
+const DocumentHome = lazy(() => import('./pages/DocumentHome'));
+const AdminEditor = lazy(() => import('./pages/AdminEditor'));
+const Usuarios = lazy(() => import('./pages/Usuarios'));
+const Reportes = lazy(() => import('./pages/Reportes'));
+const Configuracion = lazy(() => import('./pages/Configuracion'));
 
 export default function App() {
   const [path, setPath] = useState(() => window.location.pathname);
@@ -20,6 +20,7 @@ export default function App() {
     return () => window.removeEventListener('popstate', onLocationChange);
   }, []);
 
+  const renderPage = (page: React.ReactNode) => <Suspense fallback={<div className="min-h-screen bg-bg-light" />} >{page}</Suspense>;
   const token = localStorage.getItem('token');
   const usuarioRaw = localStorage.getItem('usuario');
   const usuario = usuarioRaw ? JSON.parse(usuarioRaw) : null;
@@ -28,54 +29,54 @@ export default function App() {
   if (path === '/' || path === '/login') {
     localStorage.removeItem('token');
     localStorage.removeItem('usuario');
-    return <Login />;
+    return renderPage(<Login />);
   }
 
   // 2. Protección de sesión
   if (!token || !usuario) {
     window.location.replace('/login');
-    return <Login />;
+    return renderPage(<Login />);
   }
 
   // 3. Rutas exclusivas de Administrador
   if (path === '/resumen') {
     if (usuario.rol !== 'admin') {
       window.location.replace('/inicio');
-      return <Inicio />;
+      return renderPage(<Inicio />);
     }
-    return <Resumen />;
+    return renderPage(<Resumen />);
   }
 
   if (path === '/usuarios' || path === '/reportes' || path === '/configuracion') {
     if (usuario.rol !== 'admin') {
       window.location.replace('/inicio');
-      return <Inicio />;
+      return renderPage(<Inicio />);
     }
-    if (path === '/usuarios') return <Usuarios />;
-    if (path === '/reportes') return <Reportes />;
-    return <Configuracion />;
+    if (path === '/usuarios') return renderPage(<Usuarios />);
+    if (path === '/reportes') return renderPage(<Reportes />);
+    return renderPage(<Configuracion />);
   }
 
   if (path === '/admin/documentos') {
     if (usuario.rol !== 'admin') {
       window.location.replace('/inicio');
-      return <Inicio />;
+      return renderPage(<Inicio />);
     }
-    return <DocumentHome />;
+    return renderPage(<DocumentHome />);
   }
 
   if (path === '/admin/editor') {
     if (usuario.rol !== 'admin') {
       window.location.replace('/inicio');
-      return <Inicio />;
+      return renderPage(<Inicio />);
     }
-    return <AdminEditor />;
+    return renderPage(<AdminEditor />);
   }
 
   // 4. Rutas de Usuario
-  if (path === '/inicio') return <Inicio />;
-  if (path === '/mis-documentos') return <MisDocumentos />;
-  if (path === '/ayuda') return <Ayuda />;
+  if (path === '/inicio') return renderPage(<Inicio />);
+  if (path === '/mis-documentos') return renderPage(<MisDocumentos />);
+  if (path === '/ayuda') return renderPage(<Ayuda />);
 
-  return <Login />;
+  return renderPage(<Login />);
 }

@@ -24,15 +24,7 @@ export interface AdminUsuario {
   rol: string;
   activo: boolean;
 }
-export interface AdminReporte {
-  id: number;
-  usuario_id: number | null;
-  usuario_nombre: string;
-  titulo: string;
-  descripcion: string;
-  estado: 'nuevo' | 'revision' | 'resuelto';
-  created_at: string;
-}
+
 export interface AdminConfiguracion {
   nombre: string;
   email: string;

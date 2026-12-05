@@ -1,9 +1,9 @@
 // src/store/documentStore.ts
 import { useSyncExternalStore } from 'react';
-import type { DetectedFontInfo, FieldLabel, MappedBox } from '../pages/AdminEditor';
+import type { DetectedFontInfo, FieldLabel, MappedBox } from '../types/editor';
 import { apiFetch, apiFetchBlob } from '../utils/api';
 
-export type DocKind = 'pdf' | 'docx';
+export type DocKind = 'pdf';
 
 export interface DocItem {
   id: string;
@@ -60,7 +60,6 @@ export const isDocumentsLoading = (): boolean => loadingDocs;
 export function detectDocKind(file: File): DocKind | null {
   const name = file.name.toLowerCase();
   if (name.endsWith('.pdf') || file.type === 'application/pdf') return 'pdf';
-  if (name.endsWith('.docx')) return 'docx';
   return null;
 }
 

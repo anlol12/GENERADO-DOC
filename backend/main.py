@@ -8,6 +8,7 @@ import shutil
 import secrets
 import hashlib
 import hmac
+import logging
 from datetime import timedelta
 from datetime import datetime, timezone
 from typing import Optional
@@ -19,6 +20,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.orm import Session
+from sqlalchemy import func, case
 
 from database import engine, Base, get_db, SessionLocal
 from models import Usuario, Documento, Reporte, ConfiguracionSistema, TicketAyuda, PasswordReset
@@ -45,6 +47,9 @@ os.makedirs(GENERADOS_DIR, exist_ok=True)
 
 Base.metadata.create_all(bind=engine)
 email_service = EmailService()
+_reset_failed_attempts = {}
+_reset_last_issued = {}
+logger = logging.getLogger(__name__)
 
 
 def _migrar_columnas_documentos():
@@ -107,7 +112,6 @@ class ResetPasswordRequest(BaseModel):
     new_password: str
 
 class CrearTicketRequest(BaseModel):
-    usuario_id: int
     categoria: str
     prioridad: str
     documento_relacionado_id: Optional[int] = None
@@ -210,16 +214,22 @@ def crear_usuarios_por_defecto():
     db = SessionLocal()
     try:
         if db.query(Usuario).count() == 0:
+            def seed_password(env_name):
+                value = os.getenv(env_name)
+                if value: return value
+                value = secrets.token_urlsafe(18)
+                print(f"{env_name}={value}")
+                return value
             admin = Usuario(
                 nombre_completo="Administrador Principal",
                 email="admin@prueba.com",
-                password_hash=hash_password("admin123"),
+                password_hash=hash_password(seed_password("SEED_ADMIN_PASSWORD")),
                 rol="admin",
             )
             user = Usuario(
                 nombre_completo="Usuario Normal",
                 email="usuario@prueba.com",
-                password_hash=hash_password("usuario123"),
+                password_hash=hash_password(seed_password("SEED_USER_PASSWORD")),
                 rol="usuario",
             )
             db.add_all([admin, user])
@@ -247,19 +257,29 @@ def crear_usuarios_por_defecto():
 # -------------------- AUTH & USUARIOS --------------------
 @app.post("/api/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    usuario = db.query(Usuario).filter(Usuario.email == payload.email.strip().lower()).first()
+    email = payload.email.strip().lower()
+    usuario = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email).first()
     if usuario and usuario.activo:
+        last = _reset_last_issued.get(usuario.id)
+        now_ts = datetime.now(timezone.utc).timestamp()
+        if last and now_ts - last < 60:
+            return {"message": "Si el correo est\u00e1 registrado, recibir\u00e1s instrucciones para recuperar tu contrase\u00f1a."}
+        _reset_last_issued[usuario.id] = now_ts
+        _reset_failed_attempts.pop(usuario.id, None)  # cada código nuevo tiene sus propios intentos
         code = f"{secrets.randbelow(1000000):06d}"
         now = datetime.now(timezone.utc)
         db.query(PasswordReset).filter(PasswordReset.usuario_id == usuario.id, PasswordReset.used == False).update({"used": True})
         db.add(PasswordReset(email=usuario.email, usuario_id=usuario.id, code_hash=hashlib.sha256(code.encode()).hexdigest(), expires_at=now + timedelta(minutes=15), used=False))
         db.commit()
-        email_service.send_email(usuario.email, "Recuperación de contraseña", f"<html><body><h2>Recuperación de contraseña</h2><p>Tu código es <strong>{code}</strong>.</p><p>Vence en 15 minutos. Si no solicitaste este cambio, ignora este correo.</p></body></html>")
+        try:
+            email_service.send_email(usuario.email, "Recuperación de contraseña", f"<html><body><h2>Recuperación de contraseña</h2><p>Tu código es <strong>{code}</strong>.</p><p>Vence en 15 minutos. Si no solicitaste este cambio, ignora este correo.</p></body></html>")
+        except Exception:
+            logger.exception("Fallo SMTP al enviar c\u00f3digo de recuperaci\u00f3n")
     return {"message": "Si el correo está registrado, recibirás instrucciones para recuperar tu contraseña."}
 
 
 def _reset_valido(email: str, code: str, db: Session):
-    usuario = db.query(Usuario).filter(Usuario.email == email.strip().lower(), Usuario.activo == True).first()
+    usuario = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email.strip().lower(), Usuario.activo == True).first()
     if not usuario:
         return None
     ahora = datetime.now(timezone.utc)
@@ -271,29 +291,46 @@ def _reset_valido(email: str, code: str, db: Session):
             return row
     return None
 
+def _register_reset_failure(user_id: int, db: Session):
+    count = _reset_failed_attempts.get(user_id, 0) + 1
+    _reset_failed_attempts[user_id] = count
+    if count >= 5:
+        db.query(PasswordReset).filter(PasswordReset.usuario_id == user_id, PasswordReset.used == False).update({"used": True})
+        db.commit()
+
+
 @app.post("/api/auth/verify-reset-code")
 def verify_reset_code(payload: VerifyResetCodeRequest, db: Session = Depends(get_db)):
-    valid = _reset_valido(payload.email, payload.code, db) is not None
+    user = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == payload.email.strip().lower()).first()
+    valid = user is not None and _reset_failed_attempts.get(user.id, 0) < 5 and _reset_valido(payload.email, payload.code, db) is not None
+    if user and not valid: _register_reset_failure(user.id, db)
     return {"valid": valid, "message": "Código válido." if valid else "El código es inválido o ha vencido."}
 
 @app.post("/api/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     if len(payload.new_password) < 6:
         raise HTTPException(status_code=400, detail="La contraseña debe tener al menos 6 caracteres.")
-    reset = _reset_valido(payload.email, payload.code, db)
+    user = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == payload.email.strip().lower()).first()
+    reset = _reset_valido(payload.email, payload.code, db) if user and _reset_failed_attempts.get(user.id, 0) < 5 else None
     if not reset:
+        if user: _register_reset_failure(user.id, db)
         raise HTTPException(status_code=400, detail="El código es inválido o ha vencido.")
     usuario = db.query(Usuario).filter(Usuario.id == reset.usuario_id).first()
     usuario.password_hash = hash_password(payload.new_password)
+    _reset_failed_attempts.pop(usuario.id, None)
+    _reset_last_issued.pop(usuario.id, None)
     reset.used = True
     db.query(PasswordReset).filter(PasswordReset.usuario_id == usuario.id, PasswordReset.used == False).update({"used": True})
     db.commit()
-    email_service.send_email(usuario.email, "Contraseña actualizada", "<html><body><h2>Contraseña actualizada</h2><p>La contraseña de tu cuenta fue cambiada correctamente.</p></body></html>")
+    try:
+        email_service.send_email(usuario.email, "Contraseña actualizada", "<html><body><h2>Contraseña actualizada</h2><p>La contraseña de tu cuenta fue cambiada correctamente.</p></body></html>")
+    except Exception:
+        logger.exception("Fallo SMTP al notificar cambio de contrase\u00f1a")
     return {"message": "La contraseña se actualizó correctamente."}
 
 @app.post("/api/auth/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
-    usuario = db.query(Usuario).filter(Usuario.email == payload.email).first()
+    usuario = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == payload.email.strip().lower()).first()
 
     if not usuario or not verify_password(payload.password, usuario.password_hash):
         raise HTTPException(
@@ -321,30 +358,6 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     }
 
 
-@app.post("/api/auth/registro", status_code=status.HTTP_201_CREATED)
-def registrar_usuario(payload: CrearUsuarioRequest, db: Session = Depends(get_db)):
-    existe = db.query(Usuario).filter(Usuario.email == payload.email).first()
-    if existe:
-        raise HTTPException(status_code=400, detail="El correo ya está registrado")
-
-    nuevo = Usuario(
-        nombre_completo=payload.nombre_completo,
-        email=payload.email,
-        password_hash=hash_password(payload.password),
-        rol="usuario",
-    )
-    db.add(nuevo)
-    db.commit()
-    db.refresh(nuevo)
-
-    return {
-        "id": nuevo.id,
-        "nombre_completo": nuevo.nombre_completo,
-        "email": nuevo.email,
-        "rol": nuevo.rol,
-    }
-
-
 @app.get("/api/admin/usuarios")
 def listar_usuarios(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     usuarios = db.query(Usuario).all()
@@ -355,10 +368,10 @@ def listar_usuarios(db: Session = Depends(get_db), admin: Usuario = Depends(admi
 
 @app.post("/api/admin/usuarios", status_code=status.HTTP_201_CREATED)
 def crear_usuario_admin(payload: CrearUsuarioRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
-    nombre, email = payload.nombre_completo.strip(), payload.email.strip()
+    nombre, email = payload.nombre_completo.strip(), payload.email.strip().lower()
     if not nombre or not email or len(payload.password) < 6 or payload.rol not in ("admin", "usuario"):
         raise HTTPException(status_code=400, detail="Los campos son inválidos")
-    if db.query(Usuario).filter(Usuario.email == email).first():
+    if db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email).first():
         raise HTTPException(status_code=400, detail="El correo ya está registrado")
     nuevo = Usuario(nombre_completo=nombre, email=email, password_hash=hash_password(payload.password), rol=payload.rol)
     db.add(nuevo); db.commit(); db.refresh(nuevo)
@@ -410,19 +423,32 @@ def resumen_admin(db: Session = Depends(get_db), admin: Usuario = Depends(admini
         actividades.append({"id": f"ticket-{t.id}", "usuario": u.nombre_completo if u else (t.nombre_usuario or "Usuario eliminado"), "descripcion": f"Envió el reporte {t.asunto}",
                             "estado": etiquetas.get(t.estado, t.estado), "tono": "green" if cerrado else "red", "fecha": _utc(t.fecha_creacion).isoformat()})
     actividades.sort(key=lambda x: x["fecha"], reverse=True)
-    reportes_total = db.query(TicketAyuda).count()
-    reportes_resueltos = db.query(TicketAyuda).filter(TicketAyuda.estado.in_(["resuelto", "cerrado"])).count()
+    reportes_total, reportes_resueltos, reportes_semana = db.query(
+        func.count(TicketAyuda.id),
+        func.sum(case((TicketAyuda.estado.in_(["resuelto", "cerrado"]), 1), else_=0)),
+        func.sum(case((TicketAyuda.fecha_creacion >= desde_naive, 1), else_=0)),
+    ).one()
+    reportes_resueltos = reportes_resueltos or 0
+    reportes_semana = reportes_semana or 0
+    doc_counts = db.query(
+        func.sum(case((Documento.template_id.is_(None), 1), else_=0)),
+        func.sum(case((Documento.template_id.isnot(None), 1), else_=0)),
+        func.sum(case((Documento.template_id.isnot(None) & ((Documento.completado == True) | Documento.enviado_en.isnot(None)), 1), else_=0)),
+        func.sum(case((Documento.template_id.isnot(None) & (Documento.modified_at >= desde_naive), 1), else_=0)),
+    ).one()
+    plantillas_total, copias_total, completados, documentos_semana = (v or 0 for v in doc_counts)
+    usuarios_activos = db.query(func.count(Usuario.id)).filter(Usuario.activo == True).scalar() or 0
     return {
-        "plantillas_base": plantillas.count(),
-        "documentos_generados": copias.count(),
-        "documentos_completados": copias.filter((Documento.completado == True) | (Documento.enviado_en.isnot(None))).count(),
-        "usuarios_activos": db.query(Usuario).filter(Usuario.activo == True).count(),
+        "plantillas_base": plantillas_total,
+        "documentos_generados": copias_total,
+        "documentos_completados": completados,
+        "usuarios_activos": usuarios_activos,
         "reportes_total": reportes_total,
         "reportes_pendientes": reportes_total - reportes_resueltos,
         "reportes_resueltos": reportes_resueltos,
         "semana": {
-            "documentos": copias.filter(Documento.modified_at >= desde_naive).count(),
-            "reportes": db.query(TicketAyuda).filter(TicketAyuda.fecha_creacion >= desde_naive).count(),
+            "documentos": documentos_semana,
+            "reportes": reportes_semana,
         },
         "actividades_recientes": actividades[:8],
     }
@@ -472,15 +498,15 @@ def guardar_configuracion(payload: ActualizarConfiguracionRequest, db: Session =
         admin.nombre_completo = payload.nombre.strip()
     if payload.email is not None:
         if not payload.email.strip(): raise HTTPException(status_code=400, detail="El correo no puede estar vacío")
-        otro = db.query(Usuario).filter(Usuario.email == payload.email.strip(), Usuario.id != admin.id).first()
+        otro = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == payload.email.strip().lower(), Usuario.id != admin.id).first()
         if otro: raise HTTPException(status_code=400, detail="El correo ya está registrado")
-        admin.email = payload.email.strip()
+        admin.email = payload.email.strip().lower()
     config = db.query(ConfiguracionSistema).filter(ConfiguracionSistema.id == 1).first()
     if payload.correo_soporte is not None:
         if not payload.correo_soporte.strip(): raise HTTPException(status_code=400, detail="El correo de soporte no puede estar vacío")
-        config.correo_soporte = payload.correo_soporte.strip()
+        config.correo_soporte = payload.correo_soporte.strip().lower()
     if payload.correo_recepcion_docs is not None:
-        correo = payload.correo_recepcion_docs.strip()
+        correo = payload.correo_recepcion_docs.strip().lower()
         if correo and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", correo): raise HTTPException(status_code=400, detail="El correo de recepción no es válido")
         config.correo_recepcion_docs = correo or None
     db.commit(); db.refresh(admin)
@@ -507,10 +533,10 @@ def actualizar_perfil(payload: ActualizarPerfilRequest, db: Session = Depends(ge
             raise HTTPException(status_code=400, detail="El nombre no puede estar vacío")
         usuario.nombre_completo = payload.nombre_completo.strip()
     if payload.email is not None:
-        email = payload.email.strip()
+        email = payload.email.strip().lower()
         if not email or "@" not in email:
             raise HTTPException(status_code=400, detail="Correo electrónico inválido")
-        otro = db.query(Usuario).filter(Usuario.email == email, Usuario.id != usuario.id).first()
+        otro = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email, Usuario.id != usuario.id).first()
         if otro:
             raise HTTPException(status_code=400, detail="El correo ya está registrado")
         usuario.email = email
@@ -519,10 +545,10 @@ def actualizar_perfil(payload: ActualizarPerfilRequest, db: Session = Depends(ge
 
 
 # -------------------- DOCUMENTOS Y PLANTILLAS --------------------
-def serialize_doc(doc: Documento, db: Session, include_schema: bool = False) -> dict:
+def serialize_doc(doc: Documento, db: Session, include_schema: bool = False, users_by_id: dict | None = None) -> dict:
     assigned_user_name = None
     if doc.assigned_user_id:
-        u = db.query(Usuario).filter(Usuario.id == doc.assigned_user_id).first()
+        u = users_by_id.get(doc.assigned_user_id) if users_by_id is not None else db.query(Usuario).filter(Usuario.id == doc.assigned_user_id).first()
         if u:
             assigned_user_name = u.nombre_completo
 
@@ -567,11 +593,12 @@ def listar_documentos(db: Session = Depends(get_db), admin: Usuario = Depends(ad
         .order_by(Documento.modified_at.desc())
         .all()
     )
-    return [serialize_doc(d, db, include_schema=False) for d in docs]
+    users = {u.id: u for u in db.query(Usuario).all()}
+    return [serialize_doc(d, db, include_schema=False, users_by_id=users) for d in docs]
 
 
 @app.get("/api/documentos/publicos")
-def listar_documentos_publicos(db: Session = Depends(get_db)):
+def listar_documentos_publicos(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     """Galería general: plantillas publicadas. Declarada antes de /{doc_id} para no colisionar."""
     docs = (
         db.query(Documento)
@@ -579,7 +606,8 @@ def listar_documentos_publicos(db: Session = Depends(get_db)):
         .order_by(Documento.modified_at.desc())
         .all()
     )
-    return [serialize_doc(d, db, include_schema=False) for d in docs]
+    users = {u.id: u for u in db.query(Usuario).all()}
+    return [serialize_doc(d, db, include_schema=False, users_by_id=users) for d in docs]
 
 
 def _autorizar_acceso_documento(doc: Documento, usuario: Usuario) -> None:
@@ -587,19 +615,19 @@ def _autorizar_acceso_documento(doc: Documento, usuario: Usuario) -> None:
         raise HTTPException(status_code=403, detail="No tiene permiso para acceder a este documento")
 
 
-def _sincronizar_copia_plantilla(doc: Documento, db: Session) -> None:
+def _sincronizar_copia_plantilla(doc: Documento, db: Session, commit: bool = True) -> bool:
     if not doc.template_id or doc.completado or doc.enviado_en is not None:
-        return
+        return False
     plantilla = db.query(Documento).filter(
         Documento.id == doc.template_id, Documento.template_id.is_(None)
     ).first()
     if not plantilla:
-        return
+        return False
     changed = any((getattr(doc, field) or "") != (getattr(plantilla, field) or "") for field in (
         "labels_json", "boxes_json", "detected_fonts_json", "name", "file_name", "stored_path", "kind"
     ))
     if not changed:
-        return
+        return False
     doc.labels_json = plantilla.labels_json
     doc.boxes_json = plantilla.boxes_json
     doc.detected_fonts_json = plantilla.detected_fonts_json
@@ -608,8 +636,10 @@ def _sincronizar_copia_plantilla(doc: Documento, db: Session) -> None:
     doc.stored_path = plantilla.stored_path
     doc.kind = plantilla.kind
     db.add(doc)
-    db.commit()
-    db.refresh(doc)
+    if commit:
+        db.commit()
+        db.refresh(doc)
+    return True
 
 
 @app.get("/api/documentos/{doc_id}")
@@ -652,6 +682,17 @@ async def subir_documento(
     lower = original_name.lower()
     if not lower.endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Formato no soportado. Solo se permiten archivos PDF (.pdf).")
+    content = await file.read()
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="El PDF no puede superar 20 MB.")
+    try:
+        check_pdf = fitz.open(stream=content, filetype="pdf")
+        valid_pdf = check_pdf.is_pdf and len(check_pdf) > 0 and not check_pdf.needs_pass
+        check_pdf.close()
+    except Exception:
+        valid_pdf = False
+    if not valid_pdf:
+        raise HTTPException(status_code=422, detail="El archivo debe ser un PDF v\u00e1lido, con p\u00e1ginas y sin contrase\u00f1a.")
     kind = "pdf"
 
     ext = ".pdf"
@@ -659,7 +700,7 @@ async def subir_documento(
     dest_path = os.path.join(PLANTILLAS_DIR, stored_filename)
 
     with open(dest_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        buffer.write(content)
 
     nuevo = Documento(
         name=name.strip() or os.path.splitext(os.path.basename(original_name))[0].strip() or "Documento",
@@ -867,8 +908,10 @@ def solicitar_acceso_documento(doc_id: int, db: Session = Depends(get_db), usuar
 def listar_solicitudes_acceso(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     rows = db.query(Documento).filter(Documento.acceso_solicitado == True, Documento.revocado_en_origen == True).order_by(Documento.acceso_solicitado_en.desc(), Documento.id.desc()).all()
     resultado = []
+    user_ids = {copia.assigned_user_id for copia in rows if copia.assigned_user_id is not None}
+    users = {u.id: u for u in db.query(Usuario).filter(Usuario.id.in_(user_ids)).all()} if user_ids else {}
     for copia in rows:
-        usuario = db.query(Usuario).filter(Usuario.id == copia.assigned_user_id).first()
+        usuario = users.get(copia.assigned_user_id)
         resultado.append({"doc_id": copia.id, "template_id": copia.template_id, "doc_name": copia.name,
             "usuario_id": copia.assigned_user_id, "usuario_nombre": usuario.nombre_completo if usuario else "Usuario eliminado",
             "usuario_email": usuario.email if usuario else "", "solicitado_en": _utc(copia.acceso_solicitado_en).isoformat()})
@@ -921,30 +964,44 @@ class GuardarBorradorRequest(BaseModel):
 
 
 class EnviarDocumentoCorreoRequest(BaseModel):
-    usuario_id: int
-    correo_usuario: str
-    correo_admin: str
     valores: dict = {}
 
 
-def _insertar_texto_ajustado(page, rect, text: str, font_max: float, min_font: float = 4.0):
-    """Inserta texto reduciendo el tamaño hasta que quepa en el rectángulo."""
-    size = max(font_max, min_font)
-    # insert_textbox devuelve <0 si no cabe; se prueba en un documento temporal.
-    probe_doc = fitz.open()
+EDITOR_PX_POR_PT = 1.5  # el editor guarda font_max en px a escala 1.5
+MIN_FONT_PT = 2.0
+FUENTE_UNICODE = "uni"  # Droid Sans Fallback, incluida en PyMuPDF
+
+
+def _insertar_texto_ajustado(page, rect, text: str, font_max: float, font_name: str = "helv", field_name: str = "campo", rotate: int = 0, probe_doc=None):
+    """Reduce el texto hasta que quepa; font_max llega en px desde el editor."""
+    size = max(float(font_max) / EDITOR_PX_POR_PT, MIN_FONT_PT)
+    owns_probe = probe_doc is None
+    if probe_doc is None:
+        probe_doc = fitz.open()
     try:
         probe = probe_doc.new_page(width=page.rect.width, height=page.rect.height)
-        while size > min_font and probe.insert_textbox(
-            rect, text, fontsize=size, fontname="helv", align=0
-        ) < 0:
-            size = max(size - 0.5, min_font)
+        if font_name == FUENTE_UNICODE:
+            probe.insert_font(fontname=font_name, fontbuffer=fitz.Font("cjk").buffer)
+            page.insert_font(fontname=font_name, fontbuffer=fitz.Font("cjk").buffer)
+        while size >= MIN_FONT_PT:
+            if min(rect.width, rect.height) < 4 and font_name != FUENTE_UNICODE and not page.rotation:
+                font = fitz.Font(font_name)
+                if font.text_length(text, fontsize=size) <= max(rect.width, rect.height):
+                    page.insert_text((rect.x0, rect.y1 - 0.1), text, fontsize=size, fontname=font_name, color=(0, 0, 0), rotate=rotate)
+                    return
+            remaining = probe.insert_textbox(rect, text, fontsize=size, fontname=font_name, align=0, rotate=rotate)
+            if remaining >= 0:
+                page.insert_textbox(rect, text, fontsize=size, fontname=font_name, color=(0, 0, 0), align=0, rotate=rotate)
+                return
+            size -= 0.25
     finally:
-        probe_doc.close()
-    page.insert_textbox(rect, text, fontsize=size, fontname="helv", color=(0, 0, 0), align=0)
-
+        if owns_probe:
+            probe_doc.close()
+    raise HTTPException(status_code=422, detail=f"El texto del campo '{field_name}' no cabe en su caja.")
 
 def estampar_pdf(template_path: str, output_path: str, boxes: list, valores: dict) -> None:
     pdf = fitz.open(template_path)
+    probe_doc = fitz.open()
     try:
         for box in boxes:
             page_idx = int(box.get("page", 1)) - 1
@@ -952,14 +1009,10 @@ def estampar_pdf(template_path: str, output_path: str, boxes: list, valores: dic
                 continue
             page = pdf[page_idx]
             pw, ph = page.rect.width, page.rect.height
-            x0 = float(box["x_pct"]) / 100.0 * pw
-            y0 = float(box["y_pct"]) / 100.0 * ph
-            rect = fitz.Rect(
-                x0,
-                y0,
-                x0 + float(box["w_pct"]) / 100.0 * pw,
-                y0 + float(box["h_pct"]) / 100.0 * ph,
-            )
+            visual = fitz.Rect(float(box["x_pct"]) / 100.0 * pw, float(box["y_pct"]) / 100.0 * ph,
+                (float(box["x_pct"]) + float(box["w_pct"])) / 100.0 * pw,
+                (float(box["y_pct"]) + float(box["h_pct"])) / 100.0 * ph)
+            rect = visual * page.derotation_matrix
             if rect.is_empty:
                 continue
 
@@ -973,28 +1026,48 @@ def estampar_pdf(template_path: str, output_path: str, boxes: list, valores: dic
             is_patch = box.get("kind") == "patch"
 
             if box.get("dataType") == "signature":
+                if not value:
+                    continue
                 if not value.startswith("data:image/"):
-                    continue
+                    raise HTTPException(status_code=422, detail=f"La firma del campo '{lbl or box.get('id') or 'firma'}' no es una imagen v\u00e1lida.")
                 try:
-                    img_bytes = base64.b64decode(value.split(",", 1)[1])
-                except (IndexError, ValueError):
-                    continue
-                page.insert_image(rect, stream=img_bytes, keep_proportion=True)
+                    img_bytes = base64.b64decode(value.split(",", 1)[1], validate=True)
+                    image_doc = fitz.open(stream=img_bytes, filetype="image")
+                    image_doc.close()
+                except Exception as exc:
+                    raise HTTPException(status_code=422, detail=f"La firma del campo '{lbl or box.get('id') or 'firma'}' tiene un formato no soportado.") from exc
+                page.insert_image(rect, stream=img_bytes, keep_proportion=True, rotate=(360 - page.rotation) % 360)
                 continue
 
             text = value.strip() or (box.get("text", "") if is_patch else "")
             if is_patch:
                 page.draw_rect(rect, color=None, fill=(1, 1, 1), overlay=True)
             if text:
-                _insertar_texto_ajustado(page, rect, text, float(box.get("font_max") or 11))
+                family = str(box.get("fontFamily") or "sans").lower()
+                font_name = "tiro" if ("serif" in family or "times" in family) else ("cour" if ("mono" in family or "courier" in family) else "helv")
+                if any(ord(char) > 255 for char in text):
+                    font_name = FUENTE_UNICODE
+                _insertar_texto_ajustado(page, rect, text, float(box.get("font_max") or 11), font_name, lbl or str(box.get("id") or "campo"), (360 - page.rotation) % 360, probe_doc)
 
+        pdf.subset_fonts()  # incrusta solo los glifos usados
         pdf.save(output_path, garbage=3, deflate=True)
     finally:
+        probe_doc.close()
         pdf.close()
 
 
+def _correo_recepcion_documentos(db: Session) -> str:
+    config = db.query(ConfiguracionSistema).filter(ConfiguracionSistema.id == 1).first()
+    correo = (config.correo_recepcion_docs if config else None) or ""
+    if correo.strip(): return correo.strip().lower()
+    admin_principal = db.query(Usuario).filter(Usuario.rol == "admin", Usuario.activo == True).order_by(Usuario.id).first()
+    return admin_principal.email.strip().lower() if admin_principal else ""
+
+
 @app.get("/api/usuario/{usuario_id}/documentos")
-def listar_documentos_usuario(usuario_id: int, db: Session = Depends(get_db)):
+def listar_documentos_usuario(usuario_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
+    if usuario.id != usuario_id and usuario.rol != "admin":
+        raise HTTPException(status_code=403, detail="No tiene permiso para consultar estos documentos.")
     docs = (
         db.query(Documento)
         .filter(Documento.assigned_user_id == usuario_id)
@@ -1002,25 +1075,32 @@ def listar_documentos_usuario(usuario_id: int, db: Session = Depends(get_db)):
         .all()
     )
 
-    admin = db.query(Usuario).filter(Usuario.rol == "admin", Usuario.activo == True).first()
-    admin_email = admin.email if admin else "admin@prueba.com"
 
     docs = sorted(_documentos_unicos_usuario(db, docs), key=lambda d: _utc(d.modified_at), reverse=True)
 
+    changed = False
+    for d in docs:
+        changed = _sincronizar_copia_plantilla(d, db, commit=False) or changed
+    if changed:
+        db.commit()
+    user_ids = {d.assigned_user_id for d in docs if d.assigned_user_id is not None}
+    users = {u.id: u for u in db.query(Usuario).filter(Usuario.id.in_(user_ids)).all()} if user_ids else {}
+    correo_recepcion = _correo_recepcion_documentos(db)
     resultado = []
     for d in docs:
-        _sincronizar_copia_plantilla(d, db)
-        item = serialize_doc(d, db, include_schema=True)
+        item = serialize_doc(d, db, include_schema=True, users_by_id=users)
         item["visto"] = bool(d.visto)
-        item["adminEmail"] = admin_email
+        item["correoRecepcion"] = correo_recepcion
         resultado.append(item)
     return resultado
 
 
 @app.post("/api/usuario/{usuario_id}/documentos/iniciar/{template_id}")
 def iniciar_documento_desde_plantilla(
-    usuario_id: int, template_id: int, db: Session = Depends(get_db)
+    usuario_id: int, template_id: int, db: Session = Depends(get_db), usuario_actual_: Usuario = Depends(usuario_actual)
 ):
+    if usuario_actual_.id != usuario_id and usuario_actual_.rol != "admin":
+        raise HTTPException(status_code=403, detail="No tiene permiso para iniciar documentos para este usuario.")
     """Crea (o reutiliza) la copia personal del usuario; la plantilla original no se modifica."""
     usuario = db.query(Usuario).filter(Usuario.id == usuario_id, Usuario.activo == True).first()  # noqa: E712
     if not usuario:
@@ -1070,11 +1150,13 @@ def iniciar_documento_desde_plantilla(
 
 @app.patch("/api/usuario/documentos/{doc_id}/borrador")
 def guardar_borrador_documento(
-    doc_id: int, payload: GuardarBorradorRequest, db: Session = Depends(get_db)
+    doc_id: int, payload: GuardarBorradorRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)
 ):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
+    if doc.assigned_user_id != usuario.id:
+        raise HTTPException(status_code=403, detail="Solo el usuario asignado puede guardar este borrador")
     if doc.assigned_user_id is None:
         raise HTTPException(status_code=403, detail="Solo se guardan borradores de documentos personales")
     if doc.revocado_en_origen:
@@ -1087,68 +1169,26 @@ def guardar_borrador_documento(
 
 
 @app.patch("/api/usuario/documentos/{doc_id}/visto")
-def marcar_documento_visto(doc_id: int, db: Session = Depends(get_db)):
+def marcar_documento_visto(doc_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
 
+    if doc.assigned_user_id != usuario.id:
+        raise HTTPException(status_code=403, detail="Solo el usuario asignado puede marcar este documento como visto")
     doc.visto = True
     db.commit()
     return {"id": str(doc.id), "visto": True}
 
 
-@app.post("/api/usuario/documentos/{doc_id}/enviar")
-def enviar_documento_completado(
-    doc_id: int,
-    payload: EnviarDocumentoCorreoRequest,
-    db: Session = Depends(get_db),
-):
-    doc = db.query(Documento).filter(Documento.id == doc_id).first()
-    if not doc:
-        raise HTTPException(status_code=404, detail="Documento no encontrado")
-
-    if doc.kind != "pdf":
-        raise HTTPException(status_code=400, detail="El estampado solo está soportado para plantillas PDF")
-
-    template_path = os.path.join(PLANTILLAS_DIR, doc.stored_path)
-    if not os.path.isfile(template_path):
-        raise HTTPException(status_code=404, detail="Plantilla base no encontrada")
-
-    try:
-        boxes = json.loads(doc.boxes_json or "[]")
-    except json.JSONDecodeError:
-        boxes = []
-
-    nombre_generado = f"{doc.id}_{uuid.uuid4().hex}.pdf"
-    output_path = os.path.join(GENERADOS_DIR, nombre_generado)
-
-    try:
-        estampar_pdf(template_path, output_path, boxes, payload.valores)
-    except Exception as exc:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        raise HTTPException(status_code=500, detail=f"No se pudo generar el PDF: {exc}")
-
-    doc.valores_json = json.dumps(payload.valores, ensure_ascii=False)
-    doc.enviado_en = datetime.now(timezone.utc)
-    db.commit()
-
-    # Pendiente: despachar por SMTP a payload.correo_admin y payload.correo_usuario.
-    return {
-        "ok": True,
-        "mensaje": f"Documento '{doc.name}' generado correctamente.",
-        "destinatarios": [payload.correo_admin, payload.correo_usuario],
-        "campos_recibidos": len(payload.valores),
-        "archivo": nombre_generado,
-        "url_descarga": f"/api/usuario/documentos/{doc.id}/descargar/{nombre_generado}",
-    }
-
-
 @app.get("/api/usuario/documentos/{doc_id}/descargar/{archivo}")
-def descargar_documento_generado(doc_id: int, archivo: str, db: Session = Depends(get_db)):
+def descargar_documento_generado(doc_id: int, archivo: str, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Documento no encontrado")
+
+    if doc.assigned_user_id != usuario.id and usuario.rol != "admin":
+        raise HTTPException(status_code=403, detail="No tiene permiso para descargar este documento.")
 
     # Evita path traversal y exige que el archivo pertenezca a este documento.
     if archivo != os.path.basename(archivo) or not archivo.endswith(".pdf") or not archivo.startswith(f"{doc.id}_"):
@@ -1184,11 +1224,11 @@ def _ticket_json(ticket: TicketAyuda) -> dict:
             "fecha_actualizacion": iso(ticket.fecha_actualizacion)}
 
 @app.post("/api/ayuda/tickets", status_code=201)
-def crear_ticket_ayuda(payload: CrearTicketRequest, db: Session = Depends(get_db)):
+def crear_ticket_ayuda(payload: CrearTicketRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     if payload.categoria not in TICKET_CATEGORIAS or payload.prioridad not in TICKET_PRIORIDADES:
         raise HTTPException(status_code=400, detail="Categoría o prioridad inválida.")
-    usuario = db.query(Usuario).filter(Usuario.id == payload.usuario_id).first()
-    if not usuario: raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+    if payload.captura_base64 and (not payload.captura_base64.startswith("data:image/") or len(payload.captura_base64) > 7 * 1024 * 1024):
+        raise HTTPException(status_code=422, detail="La captura debe ser una imagen de hasta 5 MB.")
     ticket = TicketAyuda(usuario_id=usuario.id, nombre_usuario=usuario.nombre_completo, email_usuario=usuario.email,
         categoria=payload.categoria, prioridad=payload.prioridad, documento_relacionado_id=payload.documento_relacionado_id,
         asunto=payload.asunto.strip(), descripcion=payload.descripcion, captura_base64=payload.captura_base64)
@@ -1196,12 +1236,18 @@ def crear_ticket_ayuda(payload: CrearTicketRequest, db: Session = Depends(get_db
     admin_user = db.query(Usuario).filter(Usuario.rol == "admin").first()
     config = db.query(ConfiguracionSistema).filter(ConfiguracionSistema.id == 1).first()
     recipient = (config.correo_soporte if config and config.correo_soporte else None) or email_service.admin_email or (admin_user.email if admin_user else "admin@prueba.com")
-    email_service.send_email(recipient, f"Nuevo ticket de ayuda: {ticket.asunto}",
-        f"<html><body><h2>Nuevo ticket</h2><p><b>Usuario:</b> {ticket.nombre_usuario} ({ticket.email_usuario})</p><p><b>Categoría:</b> {ticket.categoria}</p><p><b>Prioridad:</b> {ticket.prioridad}</p><p>{ticket.descripcion}</p></body></html>")
+    try:
+        from email_service import escape_html
+        safe_subject = f"Nuevo ticket de ayuda: {ticket.asunto}".replace("\r", " ").replace("\n", " ")
+        safe_body = f"<html><body><h2>Nuevo ticket</h2><p><b>Usuario:</b> {escape_html(ticket.nombre_usuario)} ({escape_html(ticket.email_usuario)})</p><p><b>Categor\u00eda:</b> {escape_html(ticket.categoria)}</p><p><b>Prioridad:</b> {escape_html(ticket.prioridad)}</p><p>{escape_html(ticket.descripcion)}</p></body></html>"
+        email_service.send_email(recipient, safe_subject, safe_body)
+    except Exception:
+        logger.exception("Fallo SMTP al notificar ticket")
     return _ticket_json(ticket)
 
 @app.get("/api/ayuda/tickets/usuario/{usuario_id}")
-def listar_tickets_usuario(usuario_id: int, db: Session = Depends(get_db)):
+def listar_tickets_usuario(usuario_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
+    if usuario.id != usuario_id and usuario.rol != "admin": raise HTTPException(status_code=403, detail="No tiene permiso para consultar estos tickets.")
     return [_ticket_json(t) for t in db.query(TicketAyuda).filter(TicketAyuda.usuario_id == usuario_id).order_by(TicketAyuda.fecha_creacion.desc()).all()]
 
 @app.get("/api/admin/ayuda/tickets")
@@ -1226,15 +1272,21 @@ def actualizar_ticket_admin(ticket_id: int, payload: ActualizarTicketRequest, db
     ticket.fecha_actualizacion = datetime.now(timezone.utc)
     db.commit(); db.refresh(ticket)
     if payload.respuesta_admin or ticket.estado == "resuelto":
-        email_service.send_email(ticket.email_usuario, f"Actualización de tu ticket: {ticket.asunto}",
-            f"<html><body><h2>Actualización de ticket</h2><p>Estado: {ticket.estado}</p><p>{ticket.respuesta_admin or ''}</p></body></html>")
+        try:
+            from email_service import escape_html
+            asunto = f"Actualizaci\u00f3n de tu ticket: {ticket.asunto}".replace("\r", " ").replace("\n", " ")
+            cuerpo = f"<html><body><h2>Actualizaci\u00f3n de ticket</h2><p>Estado: {escape_html(ticket.estado)}</p><p>{escape_html(ticket.respuesta_admin or '')}</p></body></html>"
+            email_service.send_email(ticket.email_usuario, asunto, cuerpo)
+        except Exception:
+            logger.exception("Fallo SMTP al actualizar ticket")
     return _ticket_json(ticket)
 
 @app.post("/api/usuario/documentos/{doc_id}/finalizar-y-enviar")
-def finalizar_y_enviar_documento(doc_id: int, payload: EnviarDocumentoCorreoRequest, db: Session = Depends(get_db)):
+def finalizar_y_enviar_documento(doc_id: int, payload: EnviarDocumentoCorreoRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
     if not doc: raise HTTPException(status_code=404, detail="Documento no encontrado.")
-    if doc.assigned_user_id not in (None, payload.usuario_id): raise HTTPException(status_code=403, detail="El documento no pertenece a este usuario.")
+    if doc.assigned_user_id != usuario.id: raise HTTPException(status_code=403, detail="El documento no pertenece a este usuario.")
+    if doc.revocado_en_origen: raise HTTPException(status_code=403, detail="Documento revocado: no se puede finalizar.")
     if doc.kind != "pdf": raise HTTPException(status_code=400, detail="Solo se pueden generar archivos PDF con las plantillas disponibles.")
     template_path = os.path.join(PLANTILLAS_DIR, doc.stored_path)
     if not os.path.isfile(template_path): raise HTTPException(status_code=404, detail="Plantilla base no encontrada.")
@@ -1243,6 +1295,9 @@ def finalizar_y_enviar_documento(doc_id: int, payload: EnviarDocumentoCorreoRequ
     filename = f"{doc.id}_{uuid.uuid4().hex}.pdf"
     output_path = os.path.join(GENERADOS_DIR, filename)
     try: estampar_pdf(template_path, output_path, boxes, payload.valores)
+    except HTTPException:
+        if os.path.exists(output_path): os.remove(output_path)
+        raise
     except Exception as exc:
         if os.path.exists(output_path): os.remove(output_path)
         raise HTTPException(status_code=500, detail=f"No se pudo generar el PDF: {exc}")
@@ -1253,17 +1308,11 @@ def finalizar_y_enviar_documento(doc_id: int, payload: EnviarDocumentoCorreoRequ
     doc.enviado_en = now
     db.commit()
     # El correo receptor sale de la BD (no del cliente); respaldo: admin principal si aún no se configuró.
-    config = db.query(ConfiguracionSistema).filter(ConfiguracionSistema.id == 1).first()
-    correo_empresa = (config.correo_recepcion_docs if config else None) or ""
-    if not correo_empresa.strip():
-        admin_principal = db.query(Usuario).filter(Usuario.rol == "admin", Usuario.activo == True).order_by(Usuario.id).first()
-        correo_empresa = admin_principal.email if admin_principal else ""
-    correo_usuario = payload.correo_usuario
-    dueno = db.query(Usuario).filter(Usuario.id == payload.usuario_id).first()
-    if dueno: correo_usuario = dueno.email
+    correo_empresa = _correo_recepcion_documentos(db)
+    correo_usuario = usuario.email.strip().lower()
     enviados = email_service.send_document_completed([correo_usuario, correo_empresa], doc.name, now.isoformat(), output_path)
-    ok_usuario = enviados.get(correo_usuario.strip(), False)
-    ok_empresa = enviados.get(correo_empresa.strip(), False) if correo_empresa.strip() else False
+    ok_usuario = enviados.get(correo_usuario, False)
+    ok_empresa = enviados.get(correo_empresa, False) if correo_empresa else False
     if ok_usuario and ok_empresa: mensaje = "Documento enviado a tu correo y a la bandeja de la empresa"
     elif ok_usuario or ok_empresa: mensaje = f"Documento '{doc.name}' generado, pero solo se pudo enviar a {'tu correo' if ok_usuario else 'la bandeja de la empresa'}."
     else: mensaje = f"Documento '{doc.name}' generado, pero no se pudo enviar por correo. Descárgalo desde aquí."
