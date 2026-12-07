@@ -6,7 +6,7 @@ import { getSessionUser, logout } from '../utils/session';
 import type { SessionUser } from '../utils/session';
 
 type ActivePega = 'inicio' | 'documentos' | 'ayuda';
-interface ToHeaderProps { active: ActivePega; showUser?: boolean }
+interface ToHeaderProps { active: ActivePega }
 const navItems: { id: ActivePega; label: string; href: string }[] = [
   { id: 'inicio', label: 'Inicio', href: '/inicio' },
   { id: 'documentos', label: 'Mis documentos', href: '/mis-documentos' },

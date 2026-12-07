@@ -9,7 +9,16 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY is missing; set it in the environment or .env file.")
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 480
+
+def _minutos_de_sesion(default: int = 480) -> int:
+    try:
+        minutos = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES") or default)
+    except ValueError:
+        return default
+    return minutos if minutos > 0 else default
+
+
+ACCESS_TOKEN_EXPIRE_MINUTES = _minutos_de_sesion()
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 

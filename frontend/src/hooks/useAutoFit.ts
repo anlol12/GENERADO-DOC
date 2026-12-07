@@ -19,7 +19,6 @@ export function useAutoFit(ref: RefObject<HTMLElement | null>, fontMax: number, 
       else hi = mid;
     }
     el.style.fontSize = `${lo}px`;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fontMax, ...deps]);
 }
 

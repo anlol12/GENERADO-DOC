@@ -1,9 +1,9 @@
-// src/store/documentStore.ts
 import { useSyncExternalStore } from 'react';
 import type { DetectedFontInfo, FieldLabel, MappedBox } from '../types/editor';
 import { apiFetch, apiFetchBlob } from '../utils/api';
+import { isPdf } from '../utils/pdf';
 
-export type DocKind = 'pdf';
+type DocKind = 'pdf';
 
 export interface DocItem {
   id: string;
@@ -17,7 +17,7 @@ export interface DocItem {
   revocadoEnOrigen?: boolean;
 }
 
-export interface DocDetail extends DocItem {
+interface DocDetail extends DocItem {
   labels: FieldLabel[];
   boxes: MappedBox[];
   detectedFonts: DetectedFontInfo[];
@@ -53,14 +53,13 @@ const subscribe = (l: () => void) => {
 };
 
 const getSnapshot = () => docs;
+const getLoadingSnapshot = () => loadingDocs;
 
 export const useDocuments = (): DocItem[] => useSyncExternalStore(subscribe, getSnapshot);
-export const isDocumentsLoading = (): boolean => loadingDocs;
+export const useDocumentsLoading = (): boolean => useSyncExternalStore(subscribe, getLoadingSnapshot);
 
 export function detectDocKind(file: File): DocKind | null {
-  const name = file.name.toLowerCase();
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') return 'pdf';
-  return null;
+  return isPdf(file) ? 'pdf' : null;
 }
 
 export function nextDocumentName(list: DocItem[] = docs): string {
@@ -72,7 +71,7 @@ export function nextDocumentName(list: DocItem[] = docs): string {
   return `Documento ${max + 1}`;
 }
 
-export async function fetchDocuments(): Promise<DocItem[]> {
+async function fetchDocuments(): Promise<DocItem[]> {
   loadingDocs = true;
   emit();
   try {
@@ -156,16 +155,15 @@ async function patchPublication(
   emit();
 }
 
-/** Publica en la galería general (Inicio) y libera cualquier asignación privada. */
-export function publishDocument(id: string): Promise<void> {
+function publishDocument(id: string): Promise<void> {
   return patchPublication(id, { published: true, clear_assigned_user: true });
 }
 
-export function unpublishDocument(id: string): Promise<void> {
+function unpublishDocument(id: string): Promise<void> {
   return patchPublication(id, { published: false });
 }
 
-export function revokeUserAssignment(id: string): Promise<void> {
+function revokeUserAssignment(id: string): Promise<void> {
   return patchPublication(id, { clear_assigned_user: true });
 }
 
@@ -175,7 +173,6 @@ export async function togglePublish(id: string): Promise<void> {
   await (current.published ? unpublishDocument(id) : publishDocument(id));
 }
 
-/** Asigna solo a ese usuario (sale de la galería general); null revoca la asignación. */
 export async function assignDocumentToUser(id: string, userId: number | null): Promise<void> {
   if (userId === null) return revokeUserAssignment(id);
   return patchPublication(id, { assigned_user_id: userId, published: false });
@@ -201,6 +198,25 @@ export interface AccessRequest {
   usuario_nombre: string;
   usuario_email: string;
   solicitado_en: string;
+}
+
+export interface EditRequest {
+  id: number;
+  doc_name: string;
+  usuario_nombre: string;
+  usuario_email: string;
+  motivo: string;
+  solicitado_en: string;
+}
+
+export function fetchEditRequests(): Promise<EditRequest[]> {
+  return apiFetch<EditRequest[]>('/api/admin/solicitudes-edicion');
+}
+
+export function resolveEditRequest(docId: number, aprobar: boolean): Promise<unknown> {
+  return apiFetch(`/api/admin/solicitudes-edicion/${encodeURIComponent(String(docId))}/resolver`, {
+    method: 'PATCH', body: JSON.stringify({ aprobar }),
+  });
 }
 
 export function fetchAccessRequests(): Promise<AccessRequest[]> {

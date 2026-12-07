@@ -15,7 +15,6 @@ export function getSessionUser(): SessionUser | null {
   }
 }
 
-/** Fusiona cambios en localStorage['usuario'] y devuelve el usuario actualizado. */
 export function updateSessionUser(patch: Partial<SessionUser>): SessionUser | null {
   const current = getSessionUser();
   if (!current) return null;

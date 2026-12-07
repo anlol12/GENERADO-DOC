@@ -41,30 +41,6 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-# ── Herramientas de IA (no subir a GitHub) ───────
-CLAUDE.md
-.claude/
-.claudeignore
-.mcp.json
-.codex/
-CODEX.md
-AGENTS.md
-.gemini/
-GEMINI.md
-.antigravity/
-.cursor/
-.cursorignore
-.cursorrules
-.windsurf/
-.windsurfrules
-.github/copilot*
-.github/instructions/
-.aider*
-.continue/
-.clinerules*
-.roo/
-.kiro/
-
 # ── Editores y sistema operativo ─────────────────
 .vscode/*
 !.vscode/extensions.json

@@ -4,14 +4,8 @@ import StatCard from '../components/StatCard';
 import ActivityItem from '../components/ActivityItem';
 import { apiFetch } from '../utils/api';
 import type { AdminResumen } from '../types/admin';
+import { relativeTime } from '../utils/relativeTime';
 
-function relativeTime(value: string) {
-  const minutes = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
-  if (minutes < 60) return `hace ${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `hace ${hours} h`;
-  return `hace ${Math.floor(hours / 24)} días`;
-}
 
 export default function Resumen() {
   const [data, setData] = useState<AdminResumen | null>(null);
@@ -28,6 +22,6 @@ export default function Resumen() {
     <h2 className="mb-5 text-base font-semibold">Actividades Recientes</h2>
     {!data && !error ? <p className="text-sm text-gray-500">Cargando actividades…</p> : null}
     {data?.actividades_recientes.length === 0 && <p className="text-sm text-gray-500">No hay actividades recientes.</p>}
-    <div className="flex flex-col gap-3">{data?.actividades_recientes.map((a) => <div key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] bg-white px-4 py-3 text-sm"><ActivityItem name={a.estado} status={a.tono} /><strong>{a.usuario}</strong><span className="flex-1">{a.descripcion}</span><time className="text-gray-500">{relativeTime(a.fecha)}</time></div>)}</div>
+    <div className="flex flex-col gap-3">{data?.actividades_recientes.map((a) => <div key={a.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] bg-white px-4 py-3 text-sm"><ActivityItem name={a.estado} status={a.tono} /><strong>{a.usuario}</strong><span className="flex-1">{a.descripcion}</span><time className="text-gray-500">{relativeTime(a.fecha, 'compact')}</time></div>)}</div>
   </DashboardLayout>;
 }

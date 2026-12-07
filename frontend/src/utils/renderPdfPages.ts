@@ -25,7 +25,6 @@ export async function renderPdfPages(
       canvas.width = Math.floor(viewport.width * dpr);
       canvas.height = Math.floor(viewport.height * dpr);
       canvas.style.width = `${viewport.width}px`;
-      canvas.style.height = `${viewport.height}px`;
       canvas.style.display = 'block';
       canvas.style.maxWidth = '100%';
       canvas.style.height = 'auto';

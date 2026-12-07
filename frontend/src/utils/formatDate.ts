@@ -1,4 +1,3 @@
-// src/utils/formatDate.ts
 export function formatModified(iso: string, now: Date = new Date()): string {
   const d = new Date(iso);
   const time = d.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });

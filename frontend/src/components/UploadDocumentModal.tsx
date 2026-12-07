@@ -1,8 +1,7 @@
-// src/components/UploadDocumentModal.tsx
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { FileText, X } from 'lucide-react';
-import { detectDocKind } from '../store/documentStore';
+import { isPdf } from '../utils/pdf';
 
 interface UploadDocumentModalProps {
   initialFile?: File | null;
@@ -12,10 +11,6 @@ interface UploadDocumentModalProps {
 }
 
 const UNSUPPORTED = 'Formato no soportado. Sube un archivo .pdf';
-
-function isPdf(f: File): boolean {
-  return f.name.toLowerCase().endsWith('.pdf');
-}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -118,7 +113,7 @@ export default function UploadDocumentModal({
           <div className="mb-1 flex items-center gap-3 rounded-[15px] bg-bg-light p-4">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white">
               <FileText
-                className={`h-5 w-5 ${detectDocKind(file) === 'pdf' ? 'text-brand-red' : 'text-primary'}`}
+                className={`h-5 w-5 text-brand-red`}
                 strokeWidth={2}
               />
             </span>

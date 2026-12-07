@@ -1,404 +1,16 @@
-// frontend/src/pages/AdminEditor.tsx
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, PointerEvent as ReactPointerEvent } from 'react';
-import {
-  Check,
-  Copy,
-  Eye,
-  FileUp,
-  LayoutGrid,
-  LogOut,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Save,
-  Trash2,
-  Type,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent } from 'react';
+import { Check, Copy, Eye, FileUp, LayoutGrid, LogOut, Pencil, Plus, RotateCcw, Save, Trash2, Type, X } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
 import { addDocument, loadDocumentForEditor, saveDocumentTemplate } from '../store/documentStore';
 import { SignaturePad } from '../components/SignaturePad';
-import { renderPdfPages } from '../utils/renderPdfPages';
+import { MappedBoxItem } from '../components/editor/MappedBoxItem';
+import { NumField } from '../components/editor/NumField';
+import { BOX_DEFAULTS, SIGNATURE_DEFAULTS, SIGNATURE_LABEL, DEFAULT_LABELS, DATA_TYPE_LABELS, DASH_RULE_LABELS, inputClass, clamp, normalizeBox, uid, adaptBoxDimensions, collectPdfFonts } from '../components/editor/editorUtils';
 import { formatFieldValue } from '../utils/formatFieldValue';
-import { useAutoFit } from '../hooks/useAutoFit';
-
-export type DocumentKind = 'pdf';
+import { isPdf } from '../utils/pdf';
+import { usePageRects } from '../hooks/usePageRects';
 import type { BoxKind, FieldDataType, DashRule, FieldLabel, DetectedFontInfo, MappedBox } from '../types/editor';
-
-interface PageRect {
-  page: number;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-const BOX_DEFAULTS: Record<BoxKind, { w_pct: number; h_pct: number; font_max: number }> = {
-  field: { w_pct: 25, h_pct: 3, font_max: 14 },
-  patch: { w_pct: 30, h_pct: 3.5, font_max: 16 },
-};
-
-const SIGNATURE_DEFAULTS = { w_pct: 26, h_pct: 8, font_max: 14 };
-const MIN_FONT = 6;
-const measurementCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-const PDF_SCALE = 1.5;
-
-const SIGNATURE_LABEL: FieldLabel = {
-  id: 'firma',
-  name: 'Firma',
-  dataType: 'signature',
-  dashRule: 'none',
-  isSystem: true,
-};
-
-const DEFAULT_LABELS: FieldLabel[] = [
-  { id: 'nombre', name: 'Nombre', dataType: 'text', dashRule: 'none' },
-  SIGNATURE_LABEL,
-  { id: 'dui', name: 'DUI', dataType: 'id_card', dashRule: 'auto_id' },
-  { id: 'telefono', name: 'Teléfono', dataType: 'phone', dashRule: 'auto_phone' },
-];
-
-const DATA_TYPE_LABELS: Record<FieldDataType, string> = {
-  any: 'Texto y números',
-  text: 'Solo texto',
-  number: 'Solo números',
-  id_card: 'DUI / Identificación',
-  phone: 'Teléfono',
-  signature: 'Firma (Cursor / Imagen)',
-};
-
-const DASH_RULE_LABELS: Record<DashRule, string> = {
-  none: 'Sin guion',
-  auto_id: 'Guion para DUI (00000000-0)',
-  auto_phone: 'Guion para Teléfono (0000-0000)',
-};
-
-const inputClass =
-  'w-full rounded-[10px] bg-bg-light px-3 py-2 text-sm text-main outline-none focus:ring-2 focus:ring-primary/40';
-
-const clamp = (v: number, min: number, max: number): number => Math.min(max, Math.max(min, v));
-const roundPct = (v: number): number => Math.round(v * 100) / 100;
-
-function normalizeBox(b: MappedBox): MappedBox {
-  const w = clamp(b.w_pct, 1, 100);
-  const h = clamp(b.h_pct, 0.5, 100);
-  return {
-    ...b,
-    w_pct: roundPct(w),
-    h_pct: roundPct(h),
-    x_pct: roundPct(clamp(b.x_pct, 0, 100 - w)),
-    y_pct: roundPct(clamp(b.y_pct, 0, 100 - h)),
-    font_max: Math.round(clamp(b.font_max, MIN_FONT, 96)),
-  };
-}
-
-function detectKind(file: File): DocumentKind | null {
-  const name = file.name.toLowerCase();
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') return 'pdf';
-  return null;
-}
-
-const uid = (): string =>
-  typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : Math.random().toString(36).slice(2) + Date.now().toString(36);
-
-
-function fitBoxToFont(
-  box: MappedBox,
-  textSample: string,
-  pageWidthPx: number,
-  pageHeightPx: number,
-): { w_pct: number; h_pct: number } {
-  if (box.dataType === 'signature' || pageWidthPx <= 0 || pageHeightPx <= 0) {
-    return { w_pct: box.w_pct, h_pct: box.h_pct };
-  }
-
-  const fontSize = Math.max(MIN_FONT, box.font_max);
-  const family = box.fontFamily || 'sans-serif';
-  const content = (textSample || box.label || 'Texto').trim();
-
-  let textWidthPx = content.length * (fontSize * 0.6);
-  if (typeof document !== 'undefined') {
-    const ctx = measurementCanvas?.getContext('2d');
-    if (ctx) {
-      ctx.font = `600 ${fontSize}px ${family}`;
-      textWidthPx = ctx.measureText(content).width;
-    }
-  }
-
-  const targetWidthPx = textWidthPx + 18;
-  const targetHeightPx = Math.ceil(fontSize * 1.45) + 4;
-
-  const neededWPct = roundPct(clamp((targetWidthPx / pageWidthPx) * 100, 4, 100 - box.x_pct));
-  const neededHPct = roundPct(clamp((targetHeightPx / pageHeightPx) * 100, 1.5, 100 - box.y_pct));
-
-  return {
-    w_pct: Math.max(box.w_pct, neededWPct),
-    h_pct: neededHPct,
-  };
-}
-
-function adaptBoxDimensions(
-  box: MappedBox,
-  pageRects: PageRect[],
-  liveValues: Record<string, string>,
-): MappedBox {
-  const rect = pageRects.find((r) => r.page === box.page) ?? pageRects[0];
-  if (!rect || box.dataType === 'signature') return normalizeBox(box);
-
-  const sample =
-    box.kind === 'patch' ? box.text || 'Texto corregido' : liveValues[box.id] || box.label;
-
-  const fitted = fitBoxToFont(box, sample, rect.width, rect.height);
-  return normalizeBox({ ...box, w_pct: fitted.w_pct, h_pct: fitted.h_pct });
-}
-
-function aggregateFonts(
-  rawList: Array<{ fontFamily: string; sizePt: number; sizePx: number }>,
-): DetectedFontInfo[] {
-  const map = new Map<string, DetectedFontInfo>();
-  for (const item of rawList) {
-    const cleanFamily = item.fontFamily.replace(/['"]/g, '').split(',')[0].trim() || 'Sans-serif';
-    const pt = Math.round(item.sizePt * 10) / 10;
-    const px = Math.round(item.sizePx);
-    if (pt <= 0) continue;
-    const key = `${cleanFamily}__${pt}`;
-    const existing = map.get(key);
-    if (existing) existing.occurrences += 1;
-    else map.set(key, { fontFamily: cleanFamily, sizePt: pt, sizePx: px, occurrences: 1 });
-  }
-  return Array.from(map.values()).sort((a, b) => b.occurrences - a.occurrences);
-}
-
-async function collectPdfFonts(file: File, mount: HTMLElement, isCancelled: () => boolean): Promise<DetectedFontInfo[]> {
-  const collectedFonts: Array<{ fontFamily: string; sizePt: number; sizePx: number }> = [];
-  await renderPdfPages(file, mount, isCancelled, PDF_SCALE, async (page) => {
-    try {
-      const textContent = await page.getTextContent();
-      const styles = textContent.styles as Record<string, { fontFamily?: string }>;
-      for (const item of textContent.items) {
-        if ('str' in item && item.str.trim().length > 0) {
-          const scaleY = Math.hypot(item.transform[2], item.transform[3]);
-          const scaleX = Math.hypot(item.transform[0], item.transform[1]);
-          const sizePt = scaleY || scaleX || 12;
-          collectedFonts.push({ fontFamily: styles[item.fontName]?.fontFamily || item.fontName || 'Helvetica', sizePt, sizePx: sizePt * PDF_SCALE });
-        }
-      }
-    } catch { /* PDF escaneado */ }
-  });
-  return aggregateFonts(collectedFonts);
-}
-
-const MappedBoxItem = memo(function MappedBoxItem({
-  box,
-  rect,
-  selected,
-  editMode,
-  liveValue = '',
-  previewMode = false,
-  onSelect,
-  onChange,
-  onDelete,
-}: {
-  box: MappedBox;
-  rect: PageRect;
-  selected: boolean;
-  editMode: boolean;
-  liveValue?: string;
-  previewMode?: boolean;
-  onSelect: (id: string) => void;
-  onChange: (id: string, changes: Partial<MappedBox>) => void;
-  onDelete: (id: string) => void;
-}) {
-  const rectRef = useRef(rect);
-  useLayoutEffect(() => {
-    rectRef.current = rect;
-  }, [rect]);
-  const fitRef = useRef<HTMLDivElement>(null);
-  const textRef = useRef<HTMLTextAreaElement>(null);
-  const isPatch = box.kind === 'patch';
-  const isSignature = box.dataType === 'signature';
-  const isImageSignature = isSignature && liveValue.startsWith('data:image/');
-  const hasLiveText = !isSignature && liveValue.trim().length > 0;
-
-  useAutoFit(isPatch ? textRef : fitRef, box.font_max, [
-    box.text,
-    box.label,
-    box.fontFamily,
-    liveValue,
-    box.w_pct,
-    box.h_pct,
-    rect.width,
-    rect.height,
-  ]);
-
-  function startDrag(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!editMode || previewMode) return;
-    e.preventDefault();
-    e.stopPropagation();
-    onSelect(box.id);
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const originX = box.x_pct;
-    const originY = box.y_pct;
-
-    const move = (ev: PointerEvent) => {
-      const x = clamp(originX + ((ev.clientX - startX) / rectRef.current.width) * 100, 0, 100 - box.w_pct);
-      const y = clamp(originY + ((ev.clientY - startY) / rectRef.current.height) * 100, 0, 100 - box.h_pct);
-      onChange(box.id, { x_pct: x, y_pct: y });
-    };
-    const up = () => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', up);
-      target.removeEventListener('pointercancel', up);
-    };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', up);
-    target.addEventListener('pointercancel', up);
-  }
-
-  function startResize(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!editMode || previewMode) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const target = e.currentTarget;
-    target.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const originW = box.w_pct;
-    const originH = box.h_pct;
-
-    const move = (ev: PointerEvent) => {
-      const w = clamp(originW + ((ev.clientX - startX) / rectRef.current.width) * 100, 1, 100 - box.x_pct);
-      const h = clamp(originH + ((ev.clientY - startY) / rectRef.current.height) * 100, 0.5, 100 - box.y_pct);
-      onChange(box.id, { w_pct: w, h_pct: h });
-    };
-    const up = () => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', up);
-      target.removeEventListener('pointercancel', up);
-    };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', up);
-    target.addEventListener('pointercancel', up);
-  }
-
-  const canEditBox = editMode && !previewMode;
-  const frame = isPatch
-    ? `bg-[#ffffff] ${canEditBox ? 'border border-dashed border-brand-red' : ''} ${selected && canEditBox ? 'ring-2 ring-brand-red/40' : ''}`
-    : previewMode
-      ? 'bg-transparent border border-primary/30'
-      : `bg-primary/10 border-2 border-dashed border-primary ${selected && canEditBox ? 'border-solid ring-2 ring-primary/40' : ''}`;
-
-  return (
-    <div
-      className={`pointer-events-auto absolute z-30 box-border ${frame}`}
-      style={{
-        left: `${box.x_pct}%`,
-        top: `${box.y_pct}%`,
-        width: `${box.w_pct}%`,
-        height: `${box.h_pct}%`,
-      }}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        if (!previewMode) onSelect(box.id);
-      }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      {canEditBox && selected && (
-        <div
-          onPointerDown={startDrag}
-          className={`absolute -top-[22px] left-0 flex h-[22px] cursor-move touch-none select-none items-center gap-2 rounded-t-[6px] px-2 text-[10px] font-semibold text-white ${
-            isPatch ? 'bg-brand-red' : 'bg-primary'
-          }`}
-        >
-          <span className="max-w-[140px] truncate">
-            {isPatch ? 'Parche' : box.label} · p.{box.page}
-          </span>
-          <button
-            type="button"
-            aria-label="Eliminar caja"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onDelete(box.id)}
-            className="flex cursor-pointer items-center border-none bg-transparent p-0 text-white"
-          >
-            <Trash2 className="h-3 w-3" strokeWidth={2.5} />
-          </button>
-        </div>
-      )}
-
-      {isPatch ? (
-        <textarea
-          ref={textRef}
-          value={box.text}
-          readOnly={previewMode}
-          placeholder={canEditBox ? 'Texto corregido…' : ''}
-          onChange={(e) => onChange(box.id, { text: e.target.value })}
-          spellCheck={false}
-          style={box.fontFamily ? { fontFamily: box.fontFamily } : undefined}
-          className="block h-full w-full resize-none overflow-hidden border-none bg-[#ffffff] p-0.5 font-sans leading-tight text-main outline-none placeholder:text-muted"
-        />
-      ) : isImageSignature ? (
-        <div className="flex h-full w-full items-center justify-center overflow-hidden p-0.5">
-          <img src={liveValue} alt="Firma" className="max-h-full max-w-full object-contain" />
-        </div>
-      ) : (
-        <div
-          ref={fitRef}
-          style={box.fontFamily ? { fontFamily: box.fontFamily } : undefined}
-          className={`flex h-full w-full items-center overflow-hidden break-words px-1 font-sans leading-tight ${
-            hasLiveText ? 'font-medium text-main' : 'font-semibold text-primary/80'
-          }`}
-        >
-          {hasLiveText ? liveValue : previewMode ? '' : box.label}
-        </div>
-      )}
-
-      {canEditBox && selected && (
-        <div
-          onPointerDown={startResize}
-          className={`absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize touch-none rounded-sm ${
-            isPatch ? 'bg-brand-red' : 'bg-primary'
-          }`}
-        />
-      )}
-    </div>
-  );
-});
-
-
-
-function NumField({
-  label,
-  value,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  step: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <label className="flex flex-col gap-1 text-[11px] font-semibold text-muted">
-      {label}
-      <input
-        type="number"
-        step={step}
-        value={value}
-        onChange={(e) => {
-          const n = Number(e.target.value);
-          if (!Number.isNaN(n)) onChange(n);
-        }}
-        className={inputClass}
-      />
-    </label>
-  );
-}
 
 export default function AdminEditor() {
   const [docId, setDocId] = useState<string | null>(() =>
@@ -435,7 +47,7 @@ export default function AdminEditor() {
   const hostRef = useRef<HTMLDivElement>(null);
   const [renderStatus, setRenderStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [renderError, setRenderError] = useState('');
-  const [pageRects, setPageRects] = useState<PageRect[]>([]);
+  const { pageRects, setPageRects, measurePages } = usePageRects(hostRef);
   const editorStateRef = useRef({ pageRects, liveValues });
   useLayoutEffect(() => {
     editorStateRef.current = { pageRects, liveValues };
@@ -451,25 +63,6 @@ export default function AdminEditor() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isDirty]);
 
-  const measurePages = useCallback(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    const h = host.getBoundingClientRect();
-    const next: PageRect[] = Array.from(host.querySelectorAll<HTMLElement>('[data-page-index]')).map(
-      (el) => {
-        const r = el.getBoundingClientRect();
-        return {
-          page: Number(el.dataset.pageIndex),
-          left: r.left - h.left,
-          top: r.top - h.top,
-          width: r.width,
-          height: r.height,
-        };
-      },
-    );
-    setPageRects((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-  }, []);
-
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -483,8 +76,7 @@ export default function AdminEditor() {
       return;
     }
 
-    const kind = detectKind(file);
-    if (!kind) {
+    if (!isPdf(file)) {
       setRenderStatus('error');
       setRenderError('Formato no soportado. Sube un PDF');
       return;
@@ -515,17 +107,8 @@ export default function AdminEditor() {
       cancelled = true;
       mount.remove();
     };
-  }, [file, measurePages]);
+  }, [file, measurePages, setPageRects]);
 
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measurePages());
-    ro.observe(host);
-    return () => ro.disconnect();
-  }, [measurePages]);
-
-  // Cargar plantilla guardada desde SQLite cuando viene ?doc=ID
   useEffect(() => {
     const idFromUrl = new URLSearchParams(window.location.search).get('doc');
     if (!idFromUrl) return;
@@ -586,7 +169,7 @@ export default function AdminEditor() {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    if (!detectKind(f)) {
+    if (!isPdf(f)) {
       setNotice('Formato no soportado. Sube un PDF');
       return;
     }
@@ -742,7 +325,6 @@ export default function AdminEditor() {
 
   }
 
-
   function placeBox(page: number, x: number, y: number) {
     if (boxKind === 'field' && !activeLabel) {
       setNotice('Selecciona o crea una etiqueta antes de colocar una caja.');
@@ -822,7 +404,7 @@ export default function AdminEditor() {
 
   const exportData = useMemo(
     () => ({
-      document: { name: docName, type: file ? detectKind(file) : null },
+      document: { name: docName, type: file ? isPdf(file) : null },
       detected_fonts: detectedFonts,
       labels,
       boxes: boxes.map((b) => ({
@@ -898,7 +480,6 @@ export default function AdminEditor() {
         )}
       </div>
 
-      {/* Barra de herramientas */}
       <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[15px] bg-white p-3.5 shadow-sm">
         {loadingDoc ? (
           <span className="text-xs font-semibold text-primary">
@@ -1013,7 +594,6 @@ export default function AdminEditor() {
 
       {notice && <p className="mb-3 text-xs font-semibold text-brand-red">{notice}</p>}
 
-      {/* ÁREA DE TRABAJO */}
       <div className="flex flex-col gap-5 lg:h-[calc(100vh-215px)] lg:flex-row lg:overflow-hidden">
         <aside className="flex w-full shrink-0 flex-col gap-4 lg:h-full lg:w-[375px] lg:overflow-y-auto lg:pr-1">
           <section className="rounded-[15px] bg-white p-4 shadow-sm">
@@ -1394,7 +974,6 @@ export default function AdminEditor() {
           </section>
         </aside>
 
-        {/* COLUMNA DERECHA: Lienzo */}
         <div className="min-h-[500px] min-w-0 flex-1 overflow-x-auto rounded-[15px] bg-card p-3 sm:p-5 lg:h-full lg:overflow-y-auto">
           {editMode && file && viewMode === 'design' && (
             <p className="mb-3 text-xs text-muted">
@@ -1434,7 +1013,6 @@ export default function AdminEditor() {
                     canPlace ? 'pointer-events-auto cursor-crosshair select-none' : 'pointer-events-none'
                   }`}
                   onMouseDown={(e) => {
-                    // Evita que arrastrar sobre el documento seleccione texto nativo.
                     if (canPlace && e.target === e.currentTarget) e.preventDefault();
                   }}
                   style={{

@@ -10,8 +10,10 @@ class Usuario(Base):
     nombre_completo = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    rol = Column(String, default="usuario", nullable=False)  # "admin" | "usuario"
+    rol = Column(String, default="usuario", nullable=False)
     activo = Column(Boolean, default=True)
+    password_actualizada_en = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    correo_notificacion = Column(String, nullable=True, default=None)
 
 
 class Documento(Base):
@@ -21,22 +23,26 @@ class Documento(Base):
     name = Column(String, nullable=False)
     file_name = Column(String, nullable=False)
     stored_path = Column(String, nullable=False)
-    kind = Column(String, nullable=False)  # "pdf" | "docx"
+    kind = Column(String, nullable=False)
     published = Column(Boolean, default=False)
     assigned_user_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
-    visto = Column(Boolean, default=False)  # False = sombreado de "No visto"
+    visto = Column(Boolean, default=False)
     labels_json = Column(Text, default="[]")
     boxes_json = Column(Text, default="[]")
     detected_fonts_json = Column(Text, default="[]")
-    # Copias personales: plantilla de origen y borrador de respuestas del usuario.
     template_id = Column(Integer, ForeignKey("documentos.id"), nullable=True, index=True)
     valores_json = Column(Text, default="{}")
-    enviado_en = Column(DateTime, nullable=True)  # fecha de envío completado
-    revocado_en_origen = Column(Boolean, default=False)  # admin revocó, el usuario conserva su copia
+    enviado_en = Column(DateTime, nullable=True)
+    revocado_en_origen = Column(Boolean, default=False)
     acceso_solicitado = Column(Boolean, default=False, nullable=False)
     acceso_solicitado_en = Column(DateTime, nullable=True)
     completado = Column(Boolean, default=False, nullable=False)
     fecha_completado = Column(DateTime, nullable=True)
+    bloqueado_por_envio = Column(Boolean, default=False)
+    solicitud_edicion_pendiente = Column(Boolean, default=False)
+    motivo_solicitud_edicion = Column(Text, nullable=True, default=None)
+    solicitud_edicion_en = Column(DateTime, nullable=True, default=None)
+    respuesta_admin_edicion = Column(Text, nullable=True, default=None)
     modified_at = Column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

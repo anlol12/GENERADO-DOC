@@ -1,4 +1,3 @@
-// src/components/DocumentRow.tsx
 import { useState } from 'react';
 import { Check, FileText, Send, Trash2, UserCheck, UserMinus, UserPlus, X } from 'lucide-react';
 import { deleteDocument } from '../store/documentStore';
@@ -13,8 +12,6 @@ interface DocumentRowProps {
   onAssignUser: (docId: string, userId: number | null) => Promise<void>;
 }
 
-export const DATE_COL = '';
-export const ACTION_COL = '';
 
 export default function DocumentRow({
   doc,
@@ -35,7 +32,6 @@ export default function DocumentRow({
 
   const soloUsuarios = usuarios.filter((u) => u.rol === 'usuario' && u.activo);
   const q = search.trim().toLowerCase();
-  // Se conserva siempre el usuario ya seleccionado para que el <select> no pierda su valor.
   const usuariosFiltrados = q
     ? soloUsuarios.filter(
         (u) =>
@@ -166,11 +162,11 @@ export default function DocumentRow({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-          <span className={`whitespace-nowrap text-xs font-medium text-[#555] ${DATE_COL}`}>
+          <span className="whitespace-nowrap text-xs font-medium text-[#555]">
             {formatModified(doc.modifiedAt)}
           </span>
 
-          <div className={`flex flex-wrap items-center justify-end gap-2 ${ACTION_COL}`}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {doc.published ? (
               <button
                 type="button"

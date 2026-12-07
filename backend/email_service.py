@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 import os
 import ssl
 import html as html_module
@@ -29,15 +29,15 @@ class EmailService:
         self.sender = os.getenv("SMTP_FROM") or self.user or "noreply@localhost"
         self.admin_email = os.getenv("ADMIN_EMAIL")
 
-    def send_email(self, to: str, subject: str, html: str, attachments: Optional[Iterable[str]] = None):
+    def send_email(self, to: str, subject: str, html: str, attachments: Optional[Iterable[str]] = None, text: Optional[str] = None):
         if not self.host:
-            logger.info("[Email dev] To=%s Subject=%s HTML=%s", to, subject, html)
+            logger.info("[Email dev] To=%s Subject=%s", to, subject)
             return False
         msg = EmailMessage()
         msg["Subject"] = clean_subject(subject)
         msg["From"] = self.sender
         msg["To"] = to
-        msg.set_content("Este mensaje requiere un cliente compatible con HTML.")
+        msg.set_content(text or "Este mensaje requiere un cliente compatible con HTML.")
         msg.add_alternative(html, subtype="html")
         for attachment in attachments or []:
             path = Path(attachment)
@@ -51,7 +51,6 @@ class EmailService:
         return True
 
     def send_document_completed(self, recipients: Iterable[str], doc_name: str, sent_at: str, pdf_path: str) -> dict:
-        """Envía el PDF terminado a cada destinatario (sin duplicados). Devuelve {correo: enviado}; un fallo no corta los demás."""
         html = f"<html><body><h2>Documento completado</h2><p>Documento: {escape_html(doc_name)}</p><p>Fecha y hora: {escape_html(sent_at)}</p></body></html>"
         resultado = {}
         for to in dict.fromkeys(r.strip() for r in recipients if r and r.strip()):

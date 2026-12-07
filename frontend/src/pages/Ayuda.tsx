@@ -4,6 +4,7 @@ import { Search, Upload, Send, MessageCircle } from 'lucide-react';
 import TopHeader from '../components/TopHeader';
 import FaqItem from '../components/FaqItem';
 import { apiFetch } from '../utils/api';
+import { getSessionUser } from '../utils/session';
 import type { Categoria, Estado, Prioridad, Ticket } from '../types/help';
 
 interface UserDocument { id: number | string; name?: string; nombre?: string; titulo?: string }
@@ -17,7 +18,7 @@ const faqs = [
   ['¿Qué formatos de documento se admiten?', 'Puedes completar documentos PDF. Para una firma subida, usa una imagen PNG o JPG.'],
 ];
 export default function Ayuda() {
-  const usuario = useMemo(() => JSON.parse(localStorage.getItem('usuario') || 'null') as Usuario | null, []);
+  const usuario = useMemo(() => getSessionUser() as Usuario | null, []);
   const [query, setQuery] = useState(''); const [tab, setTab] = useState<'faq'|'form'|'tickets'>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
     return t === 'tickets' || t === 'form' ? t : 'faq';
@@ -26,13 +27,12 @@ export default function Ayuda() {
   const [categoria, setCategoria] = useState<Categoria>('otro'); const [prioridad, setPrioridad] = useState<Prioridad>('media');
   const [docId, setDocId] = useState(''); const [asunto, setAsunto] = useState(''); const [descripcion, setDescripcion] = useState('');
   const [captura, setCaptura] = useState<string | null>(null); const [error, setError] = useState(''); const [success, setSuccess] = useState(''); const [busy, setBusy] = useState(false);
-  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
   const filteredFaqs = useMemo(() => faqs.filter(([q,a]) => `${q} ${a}`.toLowerCase().includes(query.toLowerCase())), [query]);
   async function loadTickets() { if (usuario?.id) { try { setTickets(await apiFetch<Ticket[]>(`/api/ayuda/tickets/usuario/${usuario.id}`)); } catch (e) { setError((e as Error).message); } } }
-  useEffect(() => { if (!usuario?.id) return; void apiFetch<UserDocument[]>(`/api/usuario/${usuario.id}/documentos`).then(setDocuments).catch(() => setDocuments([])); void loadTickets(); }, [API_URL, usuario?.id]);
+  useEffect(() => { if (!usuario?.id) return; void apiFetch<UserDocument[]>(`/api/usuario/${usuario.id}/documentos`).then(setDocuments).catch(() => setDocuments([])); void loadTickets(); }, [usuario?.id]);
   function upload(e: ChangeEvent<HTMLInputElement>) { const file=e.target.files?.[0]; if (!file) return; if (!file.type.startsWith('image/')) { setError('Adjunta un archivo de imagen.'); return; } if (file.size > 5 * 1024 * 1024) { setError('La captura no puede superar 5 MB.'); return; } const reader=new FileReader(); reader.onload=()=>{ const value=typeof reader.result==='string'?reader.result:null; if (value && !value.startsWith('data:image/')) { setError('La captura debe ser una imagen.'); return; } setCaptura(value); }; reader.readAsDataURL(file); }
   async function submit(e: FormEvent<HTMLFormElement>) { e.preventDefault(); if (!usuario?.id) return; setError(''); setSuccess(''); setBusy(true); try { await apiFetch<Ticket>('/api/ayuda/tickets',{method:'POST',body:JSON.stringify({categoria,prioridad,documento_relacionado_id:docId?Number(docId):undefined,asunto,descripcion,captura_base64:captura||undefined})}); setSuccess('Tu reporte se envió correctamente.'); setAsunto('');setDescripcion('');setCaptura(null); await loadTickets();setTab('tickets'); } catch(e) {setError((e as Error).message);} finally {setBusy(false);} }
-  return <div className="relative flex min-h-screen w-full flex-col overflow-x-hidden bg-bg-light"><TopHeader active="ayuda" showUser/><main className="mx-auto w-full max-w-[900px] flex-1 p-6 md:p-10"><h1 className="mb-5 text-center text-[26px] font-bold">¿En qué te ayudamos?</h1><label className="mb-6 flex items-center gap-3 rounded-[25px] bg-card px-5 py-[15px]"><Search className="h-4 w-4 text-muted"/><input aria-label="Buscar preguntas frecuentes" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Busca por palabra clave: firma, documento, correo…" className="w-full bg-transparent text-sm outline-none"/></label>
+  return <div className="relative flex min-h-screen w-full flex-col overflow-x-hidden bg-bg-light"><TopHeader active="ayuda"/><main className="mx-auto w-full max-w-[900px] flex-1 p-6 md:p-10"><h1 className="mb-5 text-center text-[26px] font-bold">¿En qué te ayudamos?</h1><label className="mb-6 flex items-center gap-3 rounded-[25px] bg-card px-5 py-[15px]"><Search className="h-4 w-4 text-muted"/><input aria-label="Buscar preguntas frecuentes" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Busca por palabra clave: firma, documento, correo…" className="w-full bg-transparent text-sm outline-none"/></label>
     <nav className="mb-5 flex flex-wrap gap-2">{([['faq','Preguntas frecuentes'],['form','Crear reporte'],['tickets','Mis reportes / Tickets']] as const).map(([key,label])=><button key={key} onClick={()=>setTab(key)} className={`rounded-[20px] px-4 py-2 text-xs font-semibold ${tab===key?'bg-primary text-white':'bg-white text-main'}`}>{label}</button>)}</nav>
     {error&&<p role="alert" className="mb-3 text-sm text-brand-red">{error}</p>}{success&&<p role="status" className="mb-3 text-sm text-green-700">{success}</p>}
     {tab==='faq'&&<section className="rounded-[15px] bg-white p-5"><h2 className="mb-3 text-sm font-semibold text-main">Preguntas frecuentes</h2>{filteredFaqs.map(([q,a])=><FaqItem key={q} question={q}>{a}</FaqItem>)}{!filteredFaqs.length&&<p className="py-4 text-sm text-muted">No encontramos resultados.</p>}</section>}

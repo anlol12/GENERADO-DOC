@@ -31,8 +31,8 @@ export default function ProfileModal({ usuario, onClose, onSaved }: ProfileModal
       setError('Ingresa tu contraseña actual para cambiarla.');
       return;
     }
-    if (passwordNueva && passwordNueva.length < 6) {
-      setError('La contraseña nueva debe tener al menos 6 caracteres.');
+    if (passwordNueva && passwordNueva.length < 8) {
+      setError('La contraseña nueva debe tener al menos 8 caracteres.');
       return;
     }
     const payload: Record<string, string> = { nombre_completo: nombre, email };
@@ -116,6 +116,8 @@ export default function ProfileModal({ usuario, onClose, onSaved }: ProfileModal
             <input
               type="password"
               autoComplete="new-password"
+              minLength={8}
+              placeholder="Nueva contrase?a (m?n. 8)"
               value={passwordNueva}
               onChange={(e) => setPasswordNueva(e.target.value)}
               className={input}

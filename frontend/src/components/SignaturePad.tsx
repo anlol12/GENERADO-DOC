@@ -69,7 +69,6 @@ export function SignaturePad({ value, onChange }: { value: string; onChange: (da
       if (typeof reader.result !== 'string') return;
       const image = new Image();
       image.onload = () => {
-        // Limita el tamaño: el valor viaja en cada autoguardado.
         const scale = Math.min(1, 800 / Math.max(image.naturalWidth, image.naturalHeight));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
