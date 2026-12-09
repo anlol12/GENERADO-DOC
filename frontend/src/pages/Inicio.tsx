@@ -6,13 +6,14 @@ import { fetchPublicDocuments } from '../store/documentStore';
 import type { DocItem } from '../store/documentStore';
 import { formatModified } from '../utils/formatDate';
 import { apiFetch } from '../utils/api';
+import { documentFormat } from '../utils/pdf';
 import { getSessionUser } from '../utils/session';
 
-async function startFromTemplate(templateId: string): Promise<void> {
+async function startFromTemplate(templateId: string, signal: AbortSignal): Promise<void> {
   const usuario = getSessionUser();
   if (!usuario?.id) throw new Error('Tu sesión expiró. Inicia sesión nuevamente.');
 
-  const data = await apiFetch<{ id: string }>(`/api/usuario/${usuario.id}/documentos/iniciar/${encodeURIComponent(templateId)}`, { method: 'POST' });
+  const data = await apiFetch<{ id: string }>(`/api/usuario/${usuario.id}/documentos/iniciar/${encodeURIComponent(templateId)}`, { method: 'POST', signal });
   window.location.assign(`/mis-documentos?doc=${encodeURIComponent(data.id)}`);
 }
 
@@ -24,6 +25,7 @@ export default function Inicio() {
   const [query, setQuery] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
+  const startRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     fetchPublicDocuments()
@@ -50,15 +52,38 @@ export default function Inicio() {
     );
   }, [docs, query]);
 
+  // Al volver con Atrás/Adelante (incluida la restauración desde bfcache) la página no se recarga:
+  // se cancela cualquier inicio pendiente y se limpia "Preparando tu documento…".
+  useEffect(() => {
+    const reset = () => {
+      startRef.current?.abort();
+      startRef.current = null;
+      setStarting(false);
+    };
+    window.addEventListener('pageshow', reset);
+    window.addEventListener('popstate', reset);
+    return () => {
+      window.removeEventListener('pageshow', reset);
+      window.removeEventListener('popstate', reset);
+      startRef.current?.abort();
+    };
+  }, []);
+
   async function openDocument(id: string) {
     if (starting) return;
+    const controller = new AbortController();
+    startRef.current = controller;
+    let navigating = false;
     setStarting(true);
     setError('');
     try {
-      await startFromTemplate(id);
+      await startFromTemplate(id, controller.signal);
+      navigating = true; // la página se está cerrando: el estado se limpia en `pageshow` si el usuario regresa
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo iniciar el documento');
-      setStarting(false);
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'No se pudo iniciar el documento');
+    } finally {
+      if (startRef.current === controller) startRef.current = null;
+      if (!navigating) setStarting(false);
     }
   }
 
@@ -100,11 +125,11 @@ export default function Inicio() {
                     className="flex w-full cursor-pointer items-center gap-3 rounded-[10px] border-none bg-transparent px-3 py-2 text-left text-sm font-semibold text-main transition-colors hover:bg-bg-light"
                   >
                     <FileText
-                      className={`h-4 w-4 shrink-0 text-brand-red`}
+                      className={`h-4 w-4 shrink-0 ${documentFormat(d.fileName) === 'DOCX' ? 'text-primary' : 'text-brand-red'}`}
                     />
                     <span className="truncate">{d.name}</span>
                     <span className="ml-auto text-[11px] font-medium text-muted">
-                      PDF
+                      {documentFormat(d.fileName)}
                     </span>
                   </button>
                 </li>
@@ -144,22 +169,22 @@ export default function Inicio() {
                   <div className="flex h-[170px] items-center justify-center bg-white/60">
                     <div className="relative flex h-[130px] w-[100px] flex-col items-center justify-center gap-2 rounded-[6px] bg-white shadow-md transition-transform duration-200 group-hover:-translate-y-1">
                       <FileText
-                        className={`h-9 w-9 text-brand-red`}
+                        className={`h-9 w-9 ${documentFormat(d.fileName) === 'DOCX' ? 'text-primary' : 'text-brand-red'}`}
                         strokeWidth={1.8}
                       />
                       <span
                         className={`rounded px-2 py-0.5 text-[10px] font-bold text-white ${
-                          'bg-brand-red'
+                          documentFormat(d.fileName) === 'DOCX' ? 'bg-primary' : 'bg-brand-red'
                         }`}
                       >
-                        PDF
+                        {documentFormat(d.fileName)}
                       </span>
                     </div>
                   </div>
                   <div className="px-4 py-3">
                     <p className="truncate text-sm font-semibold text-main">{d.name}</p>
                     <p className="mt-0.5 text-[11px] font-medium text-muted">
-                      PDF · {formatModified(d.modifiedAt)}
+                      {documentFormat(d.fileName)} · {formatModified(d.modifiedAt)}
                     </p>
                   </div>
                 </button>

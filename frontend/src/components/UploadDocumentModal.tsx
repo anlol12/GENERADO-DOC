@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { FileText, X } from 'lucide-react';
-import { isPdf } from '../utils/pdf';
+import { documentFormat, isSupportedUpload, UNSUPPORTED_FORMAT, UPLOAD_ACCEPT } from '../utils/pdf';
 
 interface UploadDocumentModalProps {
   initialFile?: File | null;
@@ -10,7 +10,7 @@ interface UploadDocumentModalProps {
   onCreate: (file: File, name: string, openEditor: boolean) => Promise<void>;
 }
 
-const UNSUPPORTED = 'Formato no soportado. Sube un archivo .pdf';
+const UNSUPPORTED = UNSUPPORTED_FORMAT;
 
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -28,7 +28,7 @@ export default function UploadDocumentModal({
   onClose,
   onCreate,
 }: UploadDocumentModalProps) {
-  const validInitial = initialFile && isPdf(initialFile) ? initialFile : null;
+  const validInitial = initialFile && isSupportedUpload(initialFile) ? initialFile : null;
   const [file, setFile] = useState<File | null>(validInitial);
   const [name, setName] = useState(validInitial ? baseName(validInitial) : '');
   const [error, setError] = useState(initialFile && !validInitial ? UNSUPPORTED : '');
@@ -43,7 +43,7 @@ export default function UploadDocumentModal({
 
   function pick(f: File | undefined) {
     if (!f || uploading) return;
-    if (!isPdf(f)) {
+    if (!isSupportedUpload(f)) {
       setFile(null);
       setError(UNSUPPORTED);
       return;
@@ -104,7 +104,7 @@ export default function UploadDocumentModal({
         <input
           ref={inputRef}
           type="file"
-          accept=".pdf,application/pdf"
+          accept={UPLOAD_ACCEPT}
           onChange={handleInput}
           className="hidden"
         />
@@ -113,13 +113,13 @@ export default function UploadDocumentModal({
           <div className="mb-1 flex items-center gap-3 rounded-[15px] bg-bg-light p-4">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white">
               <FileText
-                className={`h-5 w-5 text-brand-red`}
+                className={`h-5 w-5 ${documentFormat(file.name) === 'DOCX' ? 'text-primary' : 'text-brand-red'}`}
                 strokeWidth={2}
               />
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-main">{file.name}</p>
-              <p className="text-[11px] text-muted">{formatSize(file.size)}</p>
+              <p className="text-[11px] text-muted">{documentFormat(file.name)} · {formatSize(file.size)}</p>
             </div>
             <button
               type="button"
@@ -142,7 +142,7 @@ export default function UploadDocumentModal({
             className="mb-1 flex w-full cursor-pointer flex-col items-center gap-1 rounded-[15px] border-2 border-dashed border-card-hover bg-bg-light px-4 py-8 transition-colors duration-200 hover:border-primary"
           >
             <span className="text-sm font-semibold text-main">Seleccionar archivo</span>
-            <span className="text-[11px] text-muted">Solo PDF (.pdf), o arrástralo aquí</span>
+            <span className="text-[11px] text-muted">PDF (.pdf) o Word (.docx), o arrástralo aquí</span>
           </button>
         )}
         {error && <p className="mt-2 text-xs font-semibold text-brand-red">{error}</p>}

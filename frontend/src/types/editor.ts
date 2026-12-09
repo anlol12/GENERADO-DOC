@@ -32,5 +32,7 @@ export interface MappedBox {
   h_pct: number;
   font_max: number;
   text: string;
+  /** Número estable entre las casillas que comparten etiqueta (Nombre #1, #2…); no cambia al reordenar. */
+  instance?: number;
 }
 

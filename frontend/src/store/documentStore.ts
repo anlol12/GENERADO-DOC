@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { DetectedFontInfo, FieldLabel, MappedBox } from '../types/editor';
 import { apiFetch, apiFetchBlob } from '../utils/api';
-import { isPdf } from '../utils/pdf';
+import { isPdf, pdfFileName } from '../utils/pdf';
 
 type DocKind = 'pdf';
 
@@ -107,12 +107,13 @@ export async function addDocument(file: File, name: string): Promise<DocDetail> 
 
 export async function loadDocumentForEditor(
   id: string,
+  signal?: AbortSignal,
 ): Promise<{ doc: DocDetail; file: File } | null> {
   try {
     const path = `/api/documentos/${encodeURIComponent(id)}`;
-    const doc = await apiFetch<DocDetail>(path);
-    const blob = await apiFetchBlob(`${path}/archivo`);
-    const file = new File([blob], doc.fileName, { type: blob.type });
+    const doc = await apiFetch<DocDetail>(path, { signal });
+    const blob = await apiFetchBlob(`${path}/archivo`, { signal });
+    const file = new File([blob], pdfFileName(doc.fileName), { type: blob.type });
 
     return { doc, file };
   } catch (err) {

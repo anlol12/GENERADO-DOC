@@ -16,7 +16,7 @@
 
 ## 1. Resumen ejecutivo y arquitectura del sistema
 
-La aplicación permite a un **administrador** subir plantillas PDF, mapear sobre ellas campos, parches y firmas, y publicarlas o asignarlas. Cada **usuario** completa su copia, la descarga o la finaliza; al finalizar, el sistema genera el PDF definitivo, lo envía por correo y bloquea la edición.
+La aplicación permite a un **administrador** subir plantillas en PDF o Word (`.docx`, que el servidor convierte a PDF al guardarlas), mapear sobre ellas campos, parches y firmas, ordenar las casillas del formulario y publicarlas o asignarlas. Cada **usuario** completa su copia, la descarga o la finaliza; al finalizar, el sistema genera el PDF definitivo, lo envía por correo y bloquea la edición.
 
 Es una arquitectura cliente-servidor: una SPA en React consume una API REST en FastAPI autenticada con JWT.
 
@@ -72,6 +72,9 @@ Es una arquitectura cliente-servidor: una SPA en React consume una API REST en F
 | `passlib[bcrypt]` | `==1.7.4` | Hash de contraseñas |
 | `bcrypt` | `==4.0.1` | Algoritmo de hash |
 | `PyJWT` | `==2.15.1` | Tokens JWT |
+| `docx2pdf` | `>=0.1.8` | Respaldo opcional para convertir `.docx` (requiere Microsoft Word instalado) |
+
+Dependencia externa (no es un paquete Python): **LibreOffice** (`soffice`), motor principal de conversión de `.docx` a PDF. Ver [5.9](#59-carga-de-plantillas-pdf-y-word-docx) y [8.1](#81-requisitos).
 
 ### Frontend (`frontend/package.json`)
 
@@ -240,9 +243,9 @@ Una misma tabla almacena **plantillas** (`template_id IS NULL`) y **copias de us
 |---|---|---|
 | `id` | Integer | PK, IDX |
 | `name` | String | NN |
-| `file_name` | String | NN (nombre original) |
-| `stored_path` | String | NN (nombre en `uploads/plantillas/`) |
-| `kind` | String | NN (`pdf`) |
+| `file_name` | String | NN (nombre original subido; puede terminar en `.docx`) |
+| `stored_path` | String | NN (nombre aleatorio `.pdf` en `uploads/plantillas/`) |
+| `kind` | String | NN (siempre `pdf`: un `.docx` se guarda ya convertido) |
 | `published` | Boolean | `False` |
 | `assigned_user_id` | Integer | FK `usuarios.id`, nulo |
 | `visto` | Boolean | `False` |
@@ -341,11 +344,19 @@ Implementación: `backend/pdf_stamping.py` (`estampar_pdf`).
   "w_pct": 30.0,
   "h_pct": 4.0,
   "font_max": 14,
-  "text": "string"
+  "text": "string",
+  "instance": 1
 }
 ```
 
 `page` comienza en 1; las cajas con páginas inexistentes se ignoran.
+
+**Orden de las casillas.** `boxes_json` y `labels_json` son arreglos ordenados y el orden es significativo en el formulario (no en el estampado, que usa coordenadas):
+
+- El orden de las cajas `field` dentro de `boxes` es el orden en que el usuario ve y llena los campos. `MisDocumentos.tsx` construye `activeFields` recorriendo `boxes` en ese orden y `FieldsForm.tsx` los renderiza sin reordenar.
+- `AdminEditor.tsx` ofrece los botones ↑ / ↓ en cada tarjeta de «Formulario en tiempo real». `moveFieldBox` intercambia dos cajas `field` en el arreglo (los parches no cambian de lugar) y `syncLabelOrder` reordena `labels` según la primera aparición de cada etiqueta; las etiquetas sin cajas conservan su sitio. Se persiste con `PUT /api/documentos/{doc_id}`, que guarda ambos arreglos tal cual los recibe.
+- `instance` (opcional) es un número estable entre las cajas que comparten etiqueta («Nombre #1», «Nombre #2»…). No cambia al reordenar, así que el título viaja con su casilla. Se asigna al colocar la caja, se completa al abrir un documento antiguo (`renumberInstances`) y se renumera de 1 a n al eliminar una caja. Si falta en algún documento, `boxInstance` usa la posición como alternativa.
+- El backend no interpreta `instance` ni reordena nada: `boxes` y `labels` son listas libres (`schemas.GuardarPlantillaRequest`).
 
 El valor de cada caja se busca en `valores` por este orden de claves: `id`, `labelId`, `label` y `label` en minúsculas sin espacios exteriores.
 
@@ -428,6 +439,42 @@ pdf.save(output_path, garbage=3, deflate=True)
 
 `pdf_service.generar_pdf_seguro` elimina el archivo parcial ante cualquier fallo y convierte los errores no controlados en HTTP 500.
 
+### 5.9 Carga de plantillas: PDF y Word (`.docx`)
+
+Implementación: `routers/documentos.py` (`subir_documento`) y `pdf_service.py` (`convertir_docx_a_pdf`).
+
+```text
+POST /api/documentos  (file, name)
+   │ extensión ≠ .pdf / .docx ............................. 400
+   │ tamaño > 20 MB ....................................... 413
+   ├─ .docx → convertir_docx_a_pdf (en un hilo aparte)
+   │     ZIP sin word/document.xml ........................ 422
+   │     1º LibreOffice: soffice --headless --convert-to pdf
+   │        perfil propio (-env:UserInstallation), tiempo máx. 120 s
+   │     2º docx2pdf (solo si hay Word instalado)
+   │     ninguno disponible o falla ....................... 503
+   ▼
+validación PyMuPDF: PDF válido, con páginas y sin contraseña ... 422
+   ▼
+uploads/plantillas/<uuid>.pdf   (kind = "pdf", file_name = nombre original)
+```
+
+- La plantilla se guarda **siempre como PDF**. Por eso `GET /api/documentos/{doc_id}/archivo`, el editor, `MisDocumentos` y `estampar_pdf` funcionan igual con un `.pdf` nativo o con un `.docx` convertido; ninguno necesita un caso especial.
+- `file_name` conserva el nombre original. `nombre_pdf` sirve el archivo con extensión `.pdf` en la cabecera de descarga.
+- La conversión la hace el motor de maquetación de LibreOffice, que respeta márgenes, tablas y saltos de página. La fidelidad depende de las fuentes instaladas en el servidor: si el documento usa una fuente ausente, se sustituye y la paginación puede variar.
+- Cada conversión usa un directorio temporal y un perfil de LibreOffice propios, que se eliminan al terminar; así no se bloquean entre sí ni con una instancia de LibreOffice abierta. La primera conversión tras instalar LibreOffice puede tardar unos segundos más por la creación de ese perfil.
+
+**Frontend** (`utils/pdf.ts`):
+
+| Función / constante | Uso |
+|---|---|
+| `UPLOAD_ACCEPT` | Atributo `accept` de los selectores de archivo: `.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document` |
+| `isSupportedUpload` | Valida la extensión o el tipo MIME antes de enviar |
+| `documentFormat(fileName)` | `'PDF'` o `'DOCX'`, según la extensión de `fileName`; alimenta la insignia en `DocumentRow` e `Inicio` |
+| `pdfFileName` | Nombre con el que se trabaja el archivo ya convertido (`.docx` → `.pdf`) |
+
+Tras subir un `.docx` desde `AdminEditor`, el editor no usa el archivo local: pide el PDF convertido con `loadDocumentForEditor`. La insignia no requiere una columna nueva: se deduce de la extensión de `file_name`.
+
 ---
 
 ## 6. Especificación de endpoints de la API REST
@@ -502,8 +549,8 @@ Las métricas `reportes_*` del resumen se calculan sobre **`tickets_ayuda`**, no
 | `GET /api/documentos` | Admin | — | Filas con `template_id IS NULL`, sin esquema; excluye documentos de usuario conservados como revocados |
 | `GET /api/documentos/publicos` | JWT | — | Documentos publicados, con redacción |
 | `GET /api/documentos/{doc_id}` | JWT (admin, dueño o publicado) | — | Documento con esquema; sincroniza la copia editable |
-| `GET /api/documentos/{doc_id}/archivo` | JWT (admin, dueño o publicado) | — | Archivo PDF original |
-| `POST /api/documentos` | Admin | `multipart/form-data`: `file`, `name` | 201. `.pdf`, ≤ 20 MB (413), válido, con páginas y sin contraseña (422) |
+| `GET /api/documentos/{doc_id}/archivo` | JWT (admin, dueño o publicado) | — | Archivo PDF de la plantilla (si se subió un `.docx`, el PDF convertido, con nombre `.pdf`) |
+| `POST /api/documentos` | Admin | `multipart/form-data`: `file`, `name` | 201. `.pdf` o `.docx` (400 otro formato), ≤ 20 MB (413). El `.docx` se convierte a PDF (422 si no es un Word válido, 503 si no hay conversor); el PDF resultante debe ser válido, con páginas y sin contraseña (422). Ver [5.9](#59-carga-de-plantillas-pdf-y-word-docx) |
 | `PUT /api/documentos/{doc_id}` | Admin | `{name, labels[], boxes[], detected_fonts[]}` | Documento con esquema |
 | `PATCH /api/documentos/{doc_id}/publicar` | Admin | `{published?, assigned_user_id?, clear_assigned_user?}` | Documento. Publica, despublica, asigna o desasigna |
 | `DELETE /api/documentos/{doc_id}` | Admin | — | `{ok, mensaje}`. Conserva el trabajo de usuario (sección 7.8) |
@@ -616,9 +663,20 @@ Cuando la **propia fila de la plantilla** está asignada a un usuario y tiene tr
 | Reasignarla de nuevo a ese usuario | Recupera su copia, sin la revocación |
 | Eliminar | La fila no se borra: queda sin publicar y revocada, y deja de listarse como plantilla |
 
-### 7.9 Otras validaciones
+### 7.9 Navegación y caché del navegador
 
-- Validación del PDF subido y nombre de almacenamiento aleatorio.
+Al volver con las flechas Atrás/Adelante el navegador puede restaurar una página desde la caché de navegación (`bfcache`) sin recargarla, con la vista protegida aún en pantalla aunque la sesión ya se haya cerrado. El frontend lo controla así:
+
+- **Cierre de sesión** (`logout()` en `utils/session.ts`, usada por `TopHeader` y `AdminSidebar`): borra `token` y `usuario` de `localStorage` y usa `window.location.replace('/login')`, que sustituye la entrada actual del historial en lugar de añadir otra.
+- **Guardia en `App.tsx`:** la ruta se mantiene como `pathname + search` y se actualiza en `popstate` y en `pageshow` (que también se dispara al restaurar desde `bfcache`, con `persisted === true`). En cada evento se vuelve a leer `token` y `usuario`. Si la ruta no es `/` ni `/login` y falta alguno de los dos, `pageshow` oculta la raíz de React y llama a `replace('/login')` antes de repintar, de modo que la vista protegida no llega a mostrarse.
+- **Cambios de `?doc=ID`:** `MisDocumentos` y `AdminEditor` se montan con `key={search}`; si el parámetro cambia con Atrás/Adelante, la vista se desmonta y se vuelve a montar limpia.
+- **Cargas pendientes:** `Inicio` inicia el documento con un `AbortController` y limpia el estado «Preparando tu documento…» en `pageshow`, `popstate` y al desmontar; `MisDocumentos` y `AdminEditor` cancelan con `AbortController` la descarga del archivo en curso al cambiar de documento, volver a la lista o salir.
+
+Estos controles son de interfaz. La autorización real sigue siendo la del servidor (7.3): un token ausente o vencido nunca obtiene datos de la API. El servidor de desarrollo no envía `Cache-Control: no-store`, por lo que `bfcache` sigue activo y se maneja desde el cliente.
+
+### 7.10 Otras validaciones
+
+- Validación del archivo subido (PDF, o `.docx` comprobado como paquete Word antes de convertirlo) y nombre de almacenamiento aleatorio.
 - Descarga de generados restringida por nombre base, prefijo y extensión.
 - Escape de HTML en correos con datos de usuario y saneado de asuntos.
 - CORS limitado a `CORS_ORIGINS`.
@@ -631,6 +689,7 @@ Cuando la **propia fila de la plantilla** está asignada a un usuario y tiene tr
 
 - **Python 3.10 o superior.**
 - **Node.js 22.13 o superior** recomendado. Vite 8 exige `^20.19.0 || >=22.12.0` y `pdfjs-dist` declara `>=22.13.0`. Los scripts del instalador mencionan "18+", que no es suficiente.
+- **LibreOffice** instalado en el servidor, necesario para subir plantillas `.docx`. Se localiza en el `PATH` (`soffice`, `libreoffice`) o en las rutas habituales (`C:\Program Files\LibreOffice`, `/usr/bin/soffice`, `/Applications/LibreOffice.app`). Sin él, subir un `.docx` responde 503 (a menos que haya Microsoft Word y `docx2pdf`); los PDF funcionan igual.
 - Opcional: una cuenta SMTP con STARTTLS.
 
 ### 8.2 Variables de entorno
@@ -745,6 +804,13 @@ Observaciones sobre el código actual.
 - Cambiar o restablecer la contraseña no invalida los tokens ya emitidos.
 - `login` no tiene límite de intentos.
 - El lock de administradores, los intentos fallidos y la espera entre códigos viven en memoria: se reinician con el servidor y no se comparten entre procesos.
+
+### Conversión de Word
+
+- La conversión de `.docx` depende de LibreOffice instalado en el servidor y bloquea una petición hasta 120 s; no hay cola de trabajos.
+- Si el servidor no tiene las fuentes del documento original, la maquetación del PDF puede diferir de la que se ve en Word.
+- Solo se admite `.docx`; el formato antiguo `.doc` se rechaza.
+- La insignia PDF/DOCX se deduce de la extensión de `file_name`, no de un campo propio.
 
 ### Consistencia
 

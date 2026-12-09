@@ -61,6 +61,32 @@ export function normalizeBox(b: MappedBox): MappedBox {
   };
 }
 
+const boxKey = (b: MappedBox): string => b.labelId || b.label;
+
+/** Asigna a cada casilla de campo un número 1..n dentro de su etiqueta, respetando el que ya tenía (y el orden del arreglo si no tenía). */
+export function renumberInstances(boxes: MappedBox[]): MappedBox[] {
+  const assigned = new Map<string, number>();
+  const groups = new Map<string, MappedBox[]>();
+  for (const b of boxes) {
+    if (b.kind !== 'field') continue;
+    groups.set(boxKey(b), [...(groups.get(boxKey(b)) ?? []), b]);
+  }
+  for (const group of groups.values()) {
+    [...group]
+      .sort((a, b) => (a.instance ?? Infinity) - (b.instance ?? Infinity))
+      .forEach((b, i) => assigned.set(b.id, i + 1));
+  }
+  return boxes.map((b) => (assigned.has(b.id) && b.instance !== assigned.get(b.id) ? { ...b, instance: assigned.get(b.id) } : b));
+}
+
+/** Número estable de una casilla; si el documento es antiguo y no lo trae, se usa su posición entre las de su etiqueta. */
+export function boxInstance(box: MappedBox, boxes: MappedBox[]): number {
+  const group = boxes.filter((b) => b.kind === 'field' && boxKey(b) === boxKey(box));
+  const stable = group.every((b) => Number.isInteger(b.instance) && (b.instance as number) > 0)
+    && new Set(group.map((b) => b.instance)).size === group.length;
+  return stable ? (box.instance as number) : group.findIndex((b) => b.id === box.id) + 1;
+}
+
 export const uid = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()

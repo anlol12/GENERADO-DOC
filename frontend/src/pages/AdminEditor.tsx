@@ -6,11 +6,23 @@ import { addDocument, loadDocumentForEditor, saveDocumentTemplate } from '../sto
 import { SignaturePad } from '../components/SignaturePad';
 import { MappedBoxItem } from '../components/editor/MappedBoxItem';
 import { NumField } from '../components/editor/NumField';
-import { BOX_DEFAULTS, SIGNATURE_DEFAULTS, SIGNATURE_LABEL, DEFAULT_LABELS, DATA_TYPE_LABELS, DASH_RULE_LABELS, inputClass, clamp, normalizeBox, uid, adaptBoxDimensions, collectPdfFonts } from '../components/editor/editorUtils';
+import { BOX_DEFAULTS, SIGNATURE_DEFAULTS, SIGNATURE_LABEL, DEFAULT_LABELS, DATA_TYPE_LABELS, DASH_RULE_LABELS, inputClass, clamp, normalizeBox, uid, adaptBoxDimensions, collectPdfFonts, boxInstance, renumberInstances } from '../components/editor/editorUtils';
 import { formatFieldValue } from '../utils/formatFieldValue';
-import { isPdf } from '../utils/pdf';
+import { isPdf, isSupportedUpload, UNSUPPORTED_FORMAT, UPLOAD_ACCEPT } from '../utils/pdf';
 import { usePageRects } from '../hooks/usePageRects';
 import type { BoxKind, FieldDataType, DashRule, FieldLabel, DetectedFontInfo, MappedBox } from '../types/editor';
+
+/** Reordena `labels` según la primera aparición de cada etiqueta entre las casillas colocadas; las no colocadas conservan su sitio. */
+function syncLabelOrder(labels: FieldLabel[], boxes: MappedBox[]): FieldLabel[] {
+  const order: FieldLabel[] = [];
+  for (const box of boxes) {
+    if (box.kind !== 'field') continue;
+    const label = labels.find((l) => l.id === box.labelId || l.name === box.label);
+    if (label && !order.includes(label)) order.push(label);
+  }
+  let next = 0;
+  return labels.map((l) => (order.includes(l) ? order[next++] : l));
+}
 
 export default function AdminEditor() {
   const [docId, setDocId] = useState<string | null>(() =>
@@ -78,7 +90,7 @@ export default function AdminEditor() {
 
     if (!isPdf(file)) {
       setRenderStatus('error');
-      setRenderError('Formato no soportado. Sube un PDF');
+      setRenderError(UNSUPPORTED_FORMAT);
       return;
     }
 
@@ -114,8 +126,9 @@ export default function AdminEditor() {
     if (!idFromUrl) return;
 
     let cancelled = false;
+    const controller = new AbortController();
     setLoadingDoc(true);
-    loadDocumentForEditor(idFromUrl)
+    loadDocumentForEditor(idFromUrl, controller.signal)
       .then((res) => {
         if (cancelled) return;
         if (!res) {
@@ -131,12 +144,14 @@ export default function AdminEditor() {
         }
         if (Array.isArray(res.doc.boxes) && res.doc.boxes.length > 0) {
           setBoxes(
-            res.doc.boxes.map((b: MappedBox) =>
-              normalizeBox({
-                ...b,
-                id: b.id || uid(),
-                text: b.text || '',
-              }),
+            renumberInstances(
+              res.doc.boxes.map((b: MappedBox) =>
+                normalizeBox({
+                  ...b,
+                  id: b.id || uid(),
+                  text: b.text || '',
+                }),
+              ),
             ),
           );
         }
@@ -147,10 +162,11 @@ export default function AdminEditor() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, []);
 
-  const selected = boxes.find((b) => b.id === selectedId) ?? null;
+  const selected =boxes.find((b) => b.id === selectedId) ?? null;
   const displayBoxes = useMemo(() => {
     if (viewMode !== 'live') return boxes;
     return boxes.map((box) => (box.kind === 'field' ? adaptBoxDimensions(box, pageRects, liveValues) : box));
@@ -169,18 +185,27 @@ export default function AdminEditor() {
     const f = e.target.files?.[0];
     e.target.value = '';
     if (!f) return;
-    if (!isPdf(f)) {
-      setNotice('Formato no soportado. Sube un PDF');
+    if (!isSupportedUpload(f)) {
+      setNotice(UNSUPPORTED_FORMAT);
       return;
     }
     setNotice('');
+    const converting = !isPdf(f);
+    if (converting) setLoadingDoc(true);
     try {
       const created = await addDocument(f, f.name);
+      // Un .docx lo convierte el servidor: el editor trabaja con el PDF resultante.
+      let editorFile = f;
+      if (converting) {
+        const converted = await loadDocumentForEditor(created.id);
+        if (!converted) throw new Error('No se pudo cargar el documento convertido.');
+        editorFile = converted.file;
+      }
       setDocId(created.id);
       const url = new URL(window.location.href);
       url.searchParams.set('doc', created.id);
       window.history.replaceState({}, '', url);
-      setFile(f);
+      setFile(editorFile);
       setDocName(created.name);
       setIsEditingName(false);
       setBoxes([]);
@@ -189,6 +214,8 @@ export default function AdminEditor() {
       setIsDirty(false);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Error al subir archivo');
+    } finally {
+      if (converting) setLoadingDoc(false);
     }
   }
 
@@ -351,6 +378,10 @@ export default function AdminEditor() {
       font_max: defaultDetectedFont ? defaultDetectedFont.sizePx : d.font_max,
       text: '',
     };
+    if (rawBox.kind === 'field') {
+      const sameLabel = boxes.filter((b) => b.kind === 'field' && (b.labelId || b.label) === (rawBox.labelId || rawBox.label));
+      rawBox.instance = Math.max(0, ...sameLabel.map((b) => b.instance ?? 0)) + 1;
+    }
 
     const box = adaptBoxDimensions(rawBox, pageRects, liveValues);
     setBoxes((prev) => [...prev, box]);
@@ -397,10 +428,22 @@ export default function AdminEditor() {
           return copy;
         });
       }
-      return next;
+      return renumberInstances(next);
     });
     setSelectedId((cur) => (cur === id ? null : cur));
   }, []);
+
+  function moveFieldBox(id: string, direction: -1 | 1) {
+    const fieldIdx = boxes.flatMap((b, i) => (b.kind === 'field' ? [i] : []));
+    const pos = fieldIdx.findIndex((i) => boxes[i].id === id);
+    const target = pos + direction;
+    if (pos < 0 || target < 0 || target >= fieldIdx.length) return;
+    const nextBoxes = [...boxes];
+    [nextBoxes[fieldIdx[pos]], nextBoxes[fieldIdx[target]]] = [nextBoxes[fieldIdx[target]], nextBoxes[fieldIdx[pos]]];
+    setBoxes(nextBoxes);
+    setLabels((prev) => syncLabelOrder(prev, nextBoxes));
+    setIsDirty(true);
+  }
 
   const exportData = useMemo(
     () => ({
@@ -492,7 +535,7 @@ export default function AdminEditor() {
               Subir documento
               <input
                 type="file"
-                accept=".pdf"
+                accept={UPLOAD_ACCEPT}
                 onChange={handleFile}
                 className="hidden"
               />
@@ -611,10 +654,10 @@ export default function AdminEditor() {
               </p>
             ) : (
               <div className="flex flex-col gap-3">
-                {boxes.filter((box) => box.kind === 'field').map((box) => {
+                {boxes.filter((box) => box.kind === 'field').map((box, fieldIndex, fieldBoxes) => {
                   const lbl = labels.find((item) => item.id === box.labelId) ?? { id: box.labelId || box.id, name: box.label, dataType: box.dataType, dashRule: box.dashRule };
                   const sameLabelBoxes = boxes.filter((item) => item.kind === 'field' && (item.labelId || item.label) === (box.labelId || box.label));
-                  const fieldName = sameLabelBoxes.length > 1 ? `${lbl.name} #${sameLabelBoxes.findIndex((item) => item.id === box.id) + 1}` : lbl.name;
+                  const fieldName = sameLabelBoxes.length > 1 ? `${lbl.name} #${boxInstance(box, boxes)}` : lbl.name;
                   return (
                   <div
                     key={box.id}
@@ -622,14 +665,36 @@ export default function AdminEditor() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-semibold text-main">{fieldName}</label>
-                      <button
-                        type="button"
-                        onClick={() => deleteBox(box.id)}
-                        className="inline-flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-[10px] font-semibold text-brand-red hover:underline"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        Quitar campo
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          title="Subir esta casilla"
+                          aria-label={`Subir ${fieldName}`}
+                          disabled={fieldIndex === 0}
+                          onClick={() => moveFieldBox(box.id, -1)}
+                          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-none bg-bg-light text-xs font-bold text-primary hover:bg-card disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          title="Bajar esta casilla"
+                          aria-label={`Bajar ${fieldName}`}
+                          disabled={fieldIndex === fieldBoxes.length - 1}
+                          onClick={() => moveFieldBox(box.id, 1)}
+                          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border-none bg-bg-light text-xs font-bold text-primary hover:bg-card disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteBox(box.id)}
+                          className="inline-flex cursor-pointer items-center gap-1 border-none bg-transparent p-0 text-[10px] font-semibold text-brand-red hover:underline"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Quitar campo
+                        </button>
+                      </div>
                     </div>
 
                     {lbl.dataType === 'signature' ? (
@@ -988,7 +1053,7 @@ export default function AdminEditor() {
             {renderStatus === 'idle' && (
               <div className="flex h-[360px] flex-col items-center justify-center gap-3 rounded-[15px] border-2 border-dashed border-card-hover text-muted">
                 <FileUp className="h-10 w-10" strokeWidth={1.5} />
-                <p className="text-sm font-medium">Sube un PDF para empezar</p>
+                <p className="text-sm font-medium">Sube un PDF o Word (.docx) para empezar</p>
               </div>
             )}
             {renderStatus === 'loading' && (

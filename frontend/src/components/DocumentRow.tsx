@@ -3,6 +3,7 @@ import { Check, FileText, Send, Trash2, UserCheck, UserMinus, UserPlus, X } from
 import { deleteDocument } from '../store/documentStore';
 import type { DocItem, UsuarioOption } from '../store/documentStore';
 import { formatModified } from '../utils/formatDate';
+import { documentFormat } from '../utils/pdf';
 
 interface DocumentRowProps {
   doc: DocItem;
@@ -27,6 +28,7 @@ export default function DocumentRow({
   const [savingAssign, setSavingAssign] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rowError, setRowError] = useState('');
+  const format = documentFormat(doc.fileName);
 
   const [search, setSearch] = useState('');
 
@@ -140,7 +142,7 @@ export default function DocumentRow({
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-white">
             <FileText
-              className="h-5 w-5 text-brand-red"
+              className={`h-5 w-5 ${format === 'DOCX' ? 'text-primary' : 'text-brand-red'}`}
               strokeWidth={2}
             />
           </span>
@@ -156,7 +158,7 @@ export default function DocumentRow({
               {doc.name}
             </button>
             <p className="truncate text-[11px] text-[#555]">
-              {doc.fileName} · PDF
+              {doc.fileName} · <span className={`font-bold ${format === 'DOCX' ? 'text-primary' : 'text-brand-red'}`}>{format}</span>
             </p>
           </div>
         </div>

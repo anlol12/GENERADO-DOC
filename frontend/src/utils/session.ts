@@ -26,5 +26,6 @@ export function updateSessionUser(patch: Partial<SessionUser>): SessionUser | nu
 export function logout(): void {
   localStorage.removeItem('token');
   localStorage.removeItem('usuario');
-  window.location.assign('/login');
+  // replace: sustituye la entrada actual del historial para que "Atrás" no regrese a la vista protegida.
+  window.location.replace('/login');
 }

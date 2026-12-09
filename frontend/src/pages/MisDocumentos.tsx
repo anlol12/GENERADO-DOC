@@ -13,6 +13,8 @@ import { API_URL, apiFetch, apiFetchBlob, authHeaders, sessionFetch } from '../u
 import { getSessionUser } from '../utils/session';
 import { renderPdfPages } from '../utils/renderPdfPages';
 import { formatFieldValue } from '../utils/formatFieldValue';
+import { pdfFileName } from '../utils/pdf';
+import { boxInstance } from '../components/editor/editorUtils';
 import { usePageRects } from '../hooks/usePageRects';
 import type { UserDocItem } from '../components/mis-documentos/types';
 import type { FieldLabel, MappedBox } from '../types/editor';
@@ -118,6 +120,9 @@ export default function MisDocumentos() {
   }
 
   const loadRequestId = useRef(0);
+  const fileAbortRef = useRef<AbortController | null>(null);
+  // Al salir de la vista (por ejemplo con Atrás) se cancela la descarga del documento en curso.
+  useEffect(() => () => fileAbortRef.current?.abort(), []);
   async function handleSelectDocument(doc: UserDocItem) {
     const requestId = ++loadRequestId.current;
     if (selectedDoc && selectedDoc.id !== doc.id) await flushDraft();
@@ -143,15 +148,19 @@ export default function MisDocumentos() {
       });
     }
 
+    fileAbortRef.current?.abort();
+    const controller = new AbortController();
+    fileAbortRef.current = controller;
     try {
       const fileRes = await sessionFetch(`${API_URL}/api/documentos/${encodeURIComponent(doc.id)}/archivo`, {
         headers: authHeaders(),
+        signal: controller.signal,
       });
       if (!fileRes.ok) {
         throw new Error(`No se pudo descargar el documento (${await readServerError(fileRes)}).`);
       }
       const blob = await fileRes.blob();
-      const fileName = doc.fileName || `${doc.name}.${doc.kind || 'pdf'}`;
+      const fileName = pdfFileName(doc.fileName || `${doc.name}.${doc.kind || 'pdf'}`);
       if (requestId === loadRequestId.current) setDocFile(new File([blob], fileName, { type: blob.type }));
     } catch (err) {
       if (requestId === loadRequestId.current) setErrorNotice(err instanceof Error ? err.message : 'No se pudo descargar el documento desde el servidor.');
@@ -168,7 +177,7 @@ export default function MisDocumentos() {
     return fieldBoxes.map((box) => {
       const same = fieldBoxes.filter((candidate) => (candidate.labelId || candidate.label) === (box.labelId || box.label));
       const label = selectedDoc.labels.find((item) => item.id === box.labelId || item.name === box.label);
-      return { id: box.id, name: same.length > 1 ? `${label?.name || box.label} #${same.indexOf(box) + 1}` : (label?.name || box.label), dataType: box.dataType, dashRule: box.dashRule };
+      return { id: box.id, name: same.length > 1 ? `${label?.name || box.label} #${boxInstance(box, fieldBoxes)}` : (label?.name || box.label), dataType: box.dataType, dashRule: box.dashRule };
     });
   }, [selectedDoc]);
 
@@ -252,6 +261,7 @@ export default function MisDocumentos() {
     } finally {
       dirtyRef.current = false;
       loadRequestId.current++;
+      fileAbortRef.current?.abort();
       setLoadingDocFile(false);
       window.history.replaceState({}, '', '/mis-documentos');
       setSelectedDoc(null);

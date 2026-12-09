@@ -8,8 +8,10 @@ from datetime import datetime, timezone
 from dependencies import administrador_actual, usuario_actual
 from document_service import _autorizar_acceso_documento, _consolidar_copias, _copias_de_plantilla, _limpiar_bloqueo, _sincronizar_copia_plantilla, _tiene_trabajo
 from fastapi import Depends, File, Form, HTTPException, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from models import Documento, Usuario
+from pdf_service import convertir_docx_a_pdf, nombre_pdf
 from schemas import GuardarPlantillaRequest, PublicarDocumentoRequest
 from serializers import serialize_doc
 from sqlalchemy.orm import Session
@@ -97,7 +99,7 @@ def descargar_archivo_plantilla(doc_id: int, db: Session = Depends(get_db), usua
         if doc.kind == "pdf"
         else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
-    return FileResponse(path=file_path, media_type=media_type, filename=doc.file_name)
+    return FileResponse(path=file_path, media_type=media_type, filename=nombre_pdf(doc.file_name))
 
 
 @router.post("/api/documentos", status_code=status.HTTP_201_CREATED)
@@ -109,11 +111,14 @@ async def subir_documento(
 ):
     original_name = file.filename or "documento.pdf"
     lower = original_name.lower()
-    if not lower.endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Formato no soportado. Solo se permiten archivos PDF (.pdf).")
+    if not lower.endswith((".pdf", ".docx")):
+        raise HTTPException(status_code=400, detail="Formato no soportado. Solo se permiten archivos PDF (.pdf) o Word (.docx).")
     content = await file.read()
     if len(content) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="El PDF no puede superar 20 MB.")
+        raise HTTPException(status_code=413, detail="El archivo no puede superar 20 MB.")
+    if lower.endswith(".docx"):
+        # La plantilla se guarda siempre como PDF para que editor, usuario y estampado funcionen igual.
+        content = await run_in_threadpool(convertir_docx_a_pdf, content)
     try:
         check_pdf = fitz.open(stream=content, filetype="pdf")
         valid_pdf = check_pdf.is_pdf and len(check_pdf) > 0 and not check_pdf.needs_pass

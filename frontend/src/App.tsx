@@ -11,15 +11,41 @@ const Usuarios = lazy(() => import('./pages/Usuarios'));
 const Reportes = lazy(() => import('./pages/Reportes'));
 const Configuracion = lazy(() => import('./pages/Configuracion'));
 
+interface Route { path: string; search: string }
+
+const readRoute = (): Route => ({ path: window.location.pathname, search: window.location.search });
+const isPublicPath = (path: string) => path === '/' || path === '/login';
+const hasSession = () => !!localStorage.getItem('token') && !!getSessionUser();
+
 export default function App() {
-  const [path, setPath] = useState(() => window.location.pathname);
+  const [route, setRoute] = useState<Route>(readRoute);
+  // Fuerza una nueva evaluación de la sesión (token/usuario) en cada navegación o restauración desde caché.
+  const [, setSessionCheck] = useState(0);
 
   useEffect(() => {
-    const onLocationChange = () => setPath(window.location.pathname);
-    window.addEventListener('popstate', onLocationChange);
-    return () => window.removeEventListener('popstate', onLocationChange);
+    const sync = () => {
+      const next = readRoute();
+      setRoute((prev) => (prev.path === next.path && prev.search === next.search ? prev : next));
+      setSessionCheck((n) => n + 1);
+    };
+    // `pageshow` también se dispara al volver con Atrás/Adelante desde bfcache (la página vuelve sin recargarse).
+    const onPageShow = () => {
+      if (!isPublicPath(window.location.pathname) && !hasSession()) {
+        document.getElementById('root')?.style.setProperty('display', 'none');
+        window.location.replace('/login');
+        return;
+      }
+      sync();
+    };
+    window.addEventListener('popstate', sync);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, []);
 
+  const { path, search } = route;
   const renderPage = (page: React.ReactNode) => <Suspense fallback={<div className="min-h-screen bg-bg-light" />} >{page}</Suspense>;
   const token = localStorage.getItem('token');
   const usuario = getSessionUser();
@@ -29,7 +55,7 @@ export default function App() {
     return true;
   };
 
-  if (path === '/' || path === '/login') {
+  if (isPublicPath(path)) {
     if (token || usuario) logout();
     return renderPage(<Login />);
   }
@@ -56,13 +82,14 @@ export default function App() {
     return renderPage(<DocumentHome />);
   }
 
+  // `key={search}`: si cambia `?doc=ID` (Atrás/Adelante) la vista se vuelve a montar limpia y cancela sus cargas pendientes.
   if (path === '/admin/editor') {
     if (requireAdmin()) return renderPage(<Inicio />);
-    return renderPage(<AdminEditor />);
+    return renderPage(<AdminEditor key={search} />);
   }
 
   if (path === '/inicio') return renderPage(<Inicio />);
-  if (path === '/mis-documentos') return renderPage(<MisDocumentos />);
+  if (path === '/mis-documentos') return renderPage(<MisDocumentos key={search} />);
   if (path === '/ayuda') return renderPage(<Ayuda />);
 
   return renderPage(<Login />);
