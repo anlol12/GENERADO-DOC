@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { FileText } from 'lucide-react';
+import { ErrorAlert } from '../components/login/ErrorAlert';
 import { ExpiredPasswordModal } from '../components/login/ExpiredPasswordModal';
 import { LoginForm } from '../components/login/LoginForm';
 import { PasswordRecovery } from '../components/login/PasswordRecovery';
 import { SetupAdminForm } from '../components/login/SetupAdminForm';
 import { CONNECTION_ERROR } from '../components/login/shared';
 import type { LoginResponse } from '../components/login/shared';
-import { apiFetch, rawApiFetch } from '../utils/api';
+import { API_URL, apiFetch, rawApiFetch } from '../utils/api';
 
 function enterApp(session: LoginResponse) {
   localStorage.setItem('token', session.access_token);
@@ -29,14 +30,21 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [statusAttempt, setStatusAttempt] = useState(0);
   const [expired, setExpired] = useState(() => new URLSearchParams(window.location.search).get('expired') === '1');
   const [pendingSession, setPendingSession] = useState<LoginResponse | null>(null);
 
   useEffect(() => {
-    apiFetch<{ needs_setup: boolean }>('/api/auth/setup-status')
+    apiFetch<{ needs_setup: boolean }>('/api/auth/setup-status', { signal: AbortSignal.timeout(10000) })
       .then((data) => setNeedsSetup(data.needs_setup))
-      .catch(() => setNeedsSetup(false));
-  }, []);
+      .catch(() => setStatusFailed(true));
+  }, [statusAttempt]);
+
+  function retryStatus() {
+    setStatusFailed(false);
+    setStatusAttempt((attempt) => attempt + 1);
+  }
 
   async function submit(request: () => Promise<void>) {
     setBusy(true);
@@ -116,7 +124,15 @@ export default function Login() {
       </div>
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-[340px]">
-          {needsSetup === null && <p className="text-center text-sm text-muted">Cargando…</p>}
+          {needsSetup === null && !statusFailed && <p className="text-center text-sm text-muted">Cargando…</p>}
+          {needsSetup === null && statusFailed && (
+            <div className="flex flex-col gap-4">
+              <ErrorAlert error={`No se pudo verificar el estado del sistema. Comprueba que el servidor esté encendido en ${API_URL} y vuelve a intentarlo.`} />
+              <button type="button" onClick={retryStatus} className="rounded-[20px] bg-primary p-3 text-center font-semibold text-white hover:bg-primary-dark">
+                Reintentar
+              </button>
+            </div>
+          )}
           {needsSetup === true && (
             <SetupAdminForm
               nombre={nombre} email={email} password={password} confirmPassword={confirmPassword} error={error} busy={busy}

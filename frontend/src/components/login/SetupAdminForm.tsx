@@ -20,7 +20,7 @@ export function SetupAdminForm(props: SetupAdminFormProps) {
   return (
     <form onSubmit={props.onSubmit} className="flex flex-col gap-4">
       <div>
-        <h1 className="text-xl font-bold text-main">Registrar Administrador Principal</h1>
+        <h1 className="text-xl font-bold text-main">Configuración Inicial — Crear Administrador Principal</h1>
         <p className="mt-1 text-sm text-muted">No hay ningún administrador activo. Crea uno para continuar.</p>
       </div>
       <ErrorAlert error={props.error} />
