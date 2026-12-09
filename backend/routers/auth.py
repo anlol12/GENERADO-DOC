@@ -24,11 +24,14 @@ _reset_failed_attempts = {}
 _reset_last_issued = {}
 
 
+# --- Configuración inicial y recuperación de contraseña ---
+# Indica si ya existe algún administrador
 @router.get("/api/auth/setup-status")
 def setup_status(db: Session = Depends(get_db)):
     return {"needs_setup": _admins_activos(db) == 0}
 
 
+# Crea el primer administrador (solo mientras no haya ninguno)
 @router.post("/api/auth/setup-admin", status_code=status.HTTP_201_CREATED)
 def setup_admin(payload: SetupAdminRequest, db: Session = Depends(get_db)):
     with _lock_administradores:
@@ -47,6 +50,7 @@ def setup_admin(payload: SetupAdminRequest, db: Session = Depends(get_db)):
     return {"access_token": token, "token_type": "bearer", "usuario": _usuario_json(admin)}
 
 
+# Genera y envía por correo un código de recuperación
 @router.post("/api/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
@@ -70,6 +74,7 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
     return {"message": "Si el correo está registrado, recibirás instrucciones para recuperar tu contraseña."}
 
 
+# Verifica que el código de recuperación sea correcto y no haya vencido
 def _reset_valido(email: str, code: str, db: Session):
     usuario = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == email.strip().lower(), Usuario.activo == True).first()
     if not usuario:
@@ -84,6 +89,7 @@ def _reset_valido(email: str, code: str, db: Session):
     return None
 
 
+# Cuenta intentos fallidos del código y lo invalida al excederlos
 def _register_reset_failure(user_id: int, db: Session):
     count = _reset_failed_attempts.get(user_id, 0) + 1
     _reset_failed_attempts[user_id] = count
@@ -92,6 +98,7 @@ def _register_reset_failure(user_id: int, db: Session):
         db.commit()
 
 
+# Comprueba el código de recuperación sin cambiar la contraseña
 @router.post("/api/auth/verify-reset-code")
 def verify_reset_code(payload: VerifyResetCodeRequest, db: Session = Depends(get_db)):
     user = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == payload.email.strip().lower()).first()
@@ -100,6 +107,7 @@ def verify_reset_code(payload: VerifyResetCodeRequest, db: Session = Depends(get
     return {"valid": valid, "message": "Código válido." if valid else "El código es inválido o ha vencido."}
 
 
+# Cambia la contraseña usando el código de recuperación
 @router.post("/api/auth/reset-password")
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
     if len(payload.new_password) < 8:
@@ -123,6 +131,8 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     return {"message": "La contraseña se actualizó correctamente."}
 
 
+# --- Sesión ---
+# Inicia sesión y devuelve el JWT; avisa si la contraseña venció
 @router.post("/api/auth/login")
 def login(payload: LoginRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
     usuario = db.query(Usuario).filter(func.lower(func.trim(Usuario.email)) == payload.email.strip().lower()).first()
@@ -158,6 +168,7 @@ def login(payload: LoginRequest, background: BackgroundTasks, db: Session = Depe
     }
 
 
+# Cambia la contraseña vencida (permitido aunque haya expirado)
 @router.post("/api/auth/cambiar-password-periodico")
 def cambiar_password_periodico(payload: CambiarPasswordPeriodicoRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_sin_validar_vencimiento)):
     if not verify_password(payload.password_actual, usuario.password_hash):

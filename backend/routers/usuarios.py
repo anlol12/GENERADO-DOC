@@ -13,6 +13,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
+# --- Gestión de usuarios ---
+# Admin: lista usuarios
 @router.get("/api/admin/usuarios")
 def listar_usuarios(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     usuarios = db.query(Usuario).all()
@@ -22,6 +24,7 @@ def listar_usuarios(db: Session = Depends(get_db), admin: Usuario = Depends(admi
     ]
 
 
+# Admin: crea un usuario y le envía la invitación
 @router.post("/api/admin/usuarios", status_code=status.HTTP_201_CREATED)
 def crear_usuario_admin(payload: CrearUsuarioRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     nombre, email = payload.nombre_completo.strip(), payload.email.strip().lower()
@@ -40,6 +43,7 @@ def crear_usuario_admin(payload: CrearUsuarioRequest, db: Session = Depends(get_
     return {**_usuario_json(nuevo), "correo_notificacion": destino, "invitacion_enviada": enviada}
 
 
+# Admin: edita datos, rol o estado de un usuario
 @router.patch("/api/admin/usuarios/{user_id}")
 def actualizar_usuario_admin(user_id: int, payload: ActualizarUsuarioRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     with _lock_administradores:
@@ -58,6 +62,8 @@ def actualizar_usuario_admin(user_id: int, payload: ActualizarUsuarioRequest, db
     return _usuario_json(usuario)
 
 
+# --- Perfil ---
+# El usuario actualiza su propio perfil
 @router.put("/api/usuario/perfil")
 def actualizar_perfil(payload: ActualizarPerfilRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     if payload.password_nueva:

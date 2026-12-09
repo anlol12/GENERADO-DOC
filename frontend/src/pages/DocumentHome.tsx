@@ -21,6 +21,7 @@ import {
 } from '../store/documentStore';
 import type { UsuarioOption } from '../store/documentStore';
 
+// Panel admin de plantillas: subir, abrir en el editor, publicar, asignar y eliminar
 export default function DocumentHome() {
   const docs = useDocuments();
   const documentsLoading = useDocumentsLoading();
@@ -50,6 +51,7 @@ export default function DocumentHome() {
     return () => window.clearTimeout(t);
   }, [notice]);
 
+  // --- Modal de nueva plantilla ---
   function openModal(file: File | null = null) {
     setDropped(file);
     setModalOpen(true);
@@ -60,12 +62,14 @@ export default function DocumentHome() {
     setDropped(null);
   }
 
+  // Abre la plantilla en el editor
   function openInEditor(id: string) {
     window.history.pushState({}, '', `/admin/editor?doc=${encodeURIComponent(id)}`);
     window.dispatchEvent(new PopStateEvent('popstate'));
     window.scrollTo(0, 0);
   }
 
+  // Sube la plantilla y opcionalmente abre el editor
   async function handleCreate(file: File, name: string, openEditor: boolean) {
     setErrorMsg('');
     const doc = await addDocument(file, name);
@@ -77,6 +81,7 @@ export default function DocumentHome() {
     }
   }
 
+  // Asigna o revoca la plantilla a un usuario
   async function handleAssignUser(docId: string, userId: number | null) {
     try {
       setErrorMsg('');

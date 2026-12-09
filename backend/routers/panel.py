@@ -16,6 +16,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
+# --- Resumen y reportes ---
+# Admin: métricas del panel de inicio
 @router.get("/api/admin/resumen")
 def resumen_admin(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     desde = datetime.now(timezone.utc) - timedelta(days=7)
@@ -72,6 +74,7 @@ def resumen_admin(db: Session = Depends(get_db), admin: Usuario = Depends(admini
     }
 
 
+# Admin: lista reportes, con filtro de estado opcional
 @router.get("/api/admin/reportes")
 def listar_reportes(estado: Optional[str] = None, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     q = db.query(Reporte)
@@ -81,6 +84,7 @@ def listar_reportes(estado: Optional[str] = None, db: Session = Depends(get_db),
     return [_reporte_json(r) for r in q.order_by(Reporte.created_at.desc()).all()]
 
 
+# Usuario: crea un reporte
 @router.post("/api/reportes", status_code=status.HTTP_201_CREATED)
 def crear_reporte(payload: CrearReporteRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     if not payload.titulo.strip() or not payload.descripcion.strip(): raise HTTPException(status_code=400, detail="Título y descripción son obligatorios")
@@ -89,6 +93,7 @@ def crear_reporte(payload: CrearReporteRequest, db: Session = Depends(get_db), u
     return _reporte_json(reporte)
 
 
+# Admin: actualiza el estado de un reporte
 @router.patch("/api/admin/reportes/{reporte_id}")
 def actualizar_reporte(reporte_id: int, payload: ActualizarReporteRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     if payload.estado not in ("nuevo", "revision", "resuelto"): raise HTTPException(status_code=422, detail="Estado inválido")
@@ -98,12 +103,15 @@ def actualizar_reporte(reporte_id: int, payload: ActualizarReporteRequest, db: S
     return _reporte_json(reporte)
 
 
+# --- Configuración del sistema ---
+# Admin: lee la configuración
 @router.get("/api/admin/configuracion")
 def obtener_configuracion(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     config = db.query(ConfiguracionSistema).filter(ConfiguracionSistema.id == 1).first()
     return {"nombre": admin.nombre_completo, "email": admin.email, "correo_soporte": config.correo_soporte, "correo_recepcion_docs": config.correo_recepcion_docs}
 
 
+# Admin: guarda la configuración
 @router.put("/api/admin/configuracion")
 def guardar_configuracion(payload: ActualizarConfiguracionRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     if payload.password_nueva is not None:

@@ -7,14 +7,18 @@ import { updateSessionUser } from '../utils/session';
 import type { AdminConfiguracion } from '../types/admin';
 
 const input = 'w-full rounded-xl bg-[#e5e5ea] px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-primary';
+// Configuración del admin: perfil, contraseña, correo de soporte y correo receptor de documentos
 export default function Configuracion() {
   const [form, setForm] = useState({ nombre: '', email: '', correo_soporte: '', password_actual: '', password_nueva: '' });
   const [loading, setLoading] = useState(true); const [saving, setSaving] = useState(false); const [error, setError] = useState(''); const [success, setSuccess] = useState('');
   const [recepcion, setRecepcion] = useState(''); const [recepcionFijado, setRecepcionFijado] = useState(false); const [recepcionSaving, setRecepcionSaving] = useState(false); const [recepcionMsg, setRecepcionMsg] = useState(''); const [recepcionError, setRecepcionError] = useState('');
   useEffect(() => { apiFetch<AdminConfiguracion>('/api/admin/configuracion').then(data => { setForm(f => ({ ...f, ...data })); setRecepcion(data.correo_recepcion_docs ?? ''); setRecepcionFijado(!!data.correo_recepcion_docs); }).catch((e: Error) => setError(e.message)).finally(() => setLoading(false)); }, []);
+  // Fija el correo receptor de documentos terminados
   async function fijarRecepcion(e: FormEvent) { e.preventDefault(); if (recepcionSaving || recepcionFijado) return; setRecepcionError(''); setRecepcionMsg(''); const correo = recepcion.trim(); if (!correo) { setRecepcionError('Ingresa un correo válido.'); return; } setRecepcionSaving(true);
     try { const d = await apiFetch<AdminConfiguracion>('/api/admin/configuracion', { method: 'PUT', body: JSON.stringify({ correo_recepcion_docs: correo }) }); setRecepcion(d.correo_recepcion_docs ?? correo); setRecepcionFijado(true); setRecepcionMsg('Correo receptor fijado.'); } catch (err) { setRecepcionError((err as Error).message); } finally { setRecepcionSaving(false); } }
+  // Pide confirmación y desbloquea la edición del correo receptor
   function desbloquearRecepcion() { if (window.confirm('¿Seguro que deseas modificar el correo receptor de documentos terminados? Los documentos nuevos se enviarán al correo que fijes.')) { setRecepcionFijado(false); setRecepcionMsg(''); } }
+  // Guarda perfil, correo de soporte y contraseña nueva
   async function save(e: FormEvent) { e.preventDefault(); setError(''); setSuccess(''); if (form.password_nueva && form.password_nueva.length < 8) { setError('La contrase?a nueva debe tener al menos 8 caracteres.'); return; } if (form.password_nueva && !form.password_actual) { setError('Ingresa tu contraseña actual para cambiarla.'); return; } setSaving(true);
     const payload: Partial<typeof form> = { nombre: form.nombre, email: form.email, correo_soporte: form.correo_soporte }; if (form.password_nueva) { payload.password_actual = form.password_actual; payload.password_nueva = form.password_nueva; }
     try { const data = await apiFetch<AdminConfiguracion>('/api/admin/configuracion', { method: 'PUT', body: JSON.stringify(payload) }); setForm(f => ({ ...f, ...data, password_actual: '', password_nueva: '' })); updateSessionUser({ nombre_completo: data.nombre, email: data.email }); setSuccess('Cambios guardados correctamente.'); } catch (err) { setError((err as Error).message); } finally { setSaving(false); }

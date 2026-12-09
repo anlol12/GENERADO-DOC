@@ -32,11 +32,13 @@ export interface UsuarioOption {
 }
 
 
+// --- Estado compartido de plantillas (store externo con useSyncExternalStore) ---
 let docs: DocItem[] = [];
 let loadingDocs = false;
 let initialized = false;
 const listeners = new Set<() => void>();
 
+// Notifica a los componentes suscritos; la primera suscripción dispara la carga
 function emit() {
   listeners.forEach((l) => l());
 }
@@ -55,13 +57,16 @@ const subscribe = (l: () => void) => {
 const getSnapshot = () => docs;
 const getLoadingSnapshot = () => loadingDocs;
 
+// Hooks para leer las plantillas y su estado de carga
 export const useDocuments = (): DocItem[] => useSyncExternalStore(subscribe, getSnapshot);
 export const useDocumentsLoading = (): boolean => useSyncExternalStore(subscribe, getLoadingSnapshot);
 
+// Solo se aceptan PDF
 export function detectDocKind(file: File): DocKind | null {
   return isPdf(file) ? 'pdf' : null;
 }
 
+// Siguiente nombre libre tipo 'Documento N'
 export function nextDocumentName(list: DocItem[] = docs): string {
   let max = 0;
   for (const d of list) {
@@ -71,6 +76,8 @@ export function nextDocumentName(list: DocItem[] = docs): string {
   return `Documento ${max + 1}`;
 }
 
+// --- Carga y guardado ---
+// Carga la lista de plantillas del admin
 async function fetchDocuments(): Promise<DocItem[]> {
   loadingDocs = true;
   emit();
@@ -86,10 +93,12 @@ async function fetchDocuments(): Promise<DocItem[]> {
   }
 }
 
+// Lista de usuarios para asignar documentos
 export async function fetchUsuarios(): Promise<UsuarioOption[]> {
   return apiFetch<UsuarioOption[]>('/api/admin/usuarios');
 }
 
+// Sube un archivo y crea la plantilla
 export async function addDocument(file: File, name: string): Promise<DocDetail> {
   const formData = new FormData();
   formData.append('file', file);
@@ -105,6 +114,7 @@ export async function addDocument(file: File, name: string): Promise<DocDetail> 
   return created;
 }
 
+// Descarga el detalle y el PDF de una plantilla para el editor
 export async function loadDocumentForEditor(
   id: string,
   signal?: AbortSignal,
@@ -122,6 +132,7 @@ export async function loadDocumentForEditor(
   }
 }
 
+// Guarda nombre, etiquetas, cajas y fuentes de la plantilla
 export async function saveDocumentTemplate(
   id: string,
   payload: {
@@ -142,6 +153,8 @@ export async function saveDocumentTemplate(
   return updated;
 }
 
+// --- Publicación y asignación ---
+// Cambia publicado/asignación en el backend y refresca la lista local
 async function patchPublication(
   id: string,
   body: { published?: boolean; assigned_user_id?: number; clear_assigned_user?: boolean },
@@ -168,21 +181,25 @@ function revokeUserAssignment(id: string): Promise<void> {
   return patchPublication(id, { clear_assigned_user: true });
 }
 
+// Alterna entre publicar y despublicar
 export async function togglePublish(id: string): Promise<void> {
   const current = docs.find((d) => d.id === id);
   if (!current) return;
   await (current.published ? unpublishDocument(id) : publishDocument(id));
 }
 
+// Asigna la plantilla a un usuario; null revoca la asignación
 export async function assignDocumentToUser(id: string, userId: number | null): Promise<void> {
   if (userId === null) return revokeUserAssignment(id);
   return patchPublication(id, { assigned_user_id: userId, published: false });
 }
 
+// Plantillas publicadas para todos los usuarios
 export async function fetchPublicDocuments(): Promise<DocItem[]> {
   return apiFetch<DocItem[]>('/api/documentos/publicos');
 }
 
+// Elimina la plantilla
 export async function deleteDocument(id: number | string): Promise<void> {
   await apiFetch<unknown>(`/api/documentos/${encodeURIComponent(String(id))}`, { method: 'DELETE' });
   docs = docs.filter((doc) => doc.id !== String(id));
@@ -191,6 +208,7 @@ export async function deleteDocument(id: number | string): Promise<void> {
 
 
 
+// --- Solicitudes de acceso y edición (admin) ---
 export interface AccessRequest {
   doc_id: number;
   template_id: number | null;

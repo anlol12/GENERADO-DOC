@@ -20,6 +20,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
+# --- Documentos del usuario ---
+# Lista los documentos del usuario, consolidando duplicados
 @router.get("/api/usuario/{usuario_id}/documentos")
 def listar_documentos_usuario(usuario_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     if usuario.id != usuario_id and usuario.rol != "admin":
@@ -50,6 +52,7 @@ def listar_documentos_usuario(usuario_id: int, db: Session = Depends(get_db), us
     return resultado
 
 
+# Crea la copia de trabajo del usuario a partir de una plantilla
 @router.post("/api/usuario/{usuario_id}/documentos/iniciar/{template_id}")
 def iniciar_documento_desde_plantilla(
     usuario_id: int, template_id: int, db: Session = Depends(get_db), usuario_actual_: Usuario = Depends(usuario_actual)
@@ -103,6 +106,7 @@ def iniciar_documento_desde_plantilla(
     return item
 
 
+# Guarda los valores del borrador
 @router.patch("/api/usuario/documentos/{doc_id}/borrador")
 def guardar_borrador_documento(
     doc_id: int, payload: GuardarBorradorRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)
@@ -121,6 +125,7 @@ def guardar_borrador_documento(
     return {"id": str(doc.id), "guardado": True}
 
 
+# Marca el documento como visto
 @router.patch("/api/usuario/documentos/{doc_id}/visto")
 def marcar_documento_visto(doc_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -134,6 +139,8 @@ def marcar_documento_visto(doc_id: int, db: Session = Depends(get_db), usuario: 
     return {"id": str(doc.id), "visto": True}
 
 
+# --- Descargas y envío ---
+# Descarga un archivo generado (PDF estampado)
 @router.get("/api/usuario/documentos/{doc_id}/descargar/{archivo}")
 def descargar_documento_generado(doc_id: int, archivo: str, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -158,6 +165,7 @@ def descargar_documento_generado(doc_id: int, archivo: str, db: Session = Depend
     )
 
 
+# Genera y descarga el PDF estampado con los valores actuales
 @router.get("/api/usuario/documentos/{doc_id}/descargar")
 def descargar_documento_directo(doc_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -182,6 +190,7 @@ def descargar_documento_directo(doc_id: int, db: Session = Depends(get_db), usua
                         background=BackgroundTask(os.remove, output_path))
 
 
+# Estampa el PDF, lo bloquea, lo guarda y lo envía por correo
 @router.post("/api/usuario/documentos/{doc_id}/finalizar-y-enviar")
 def finalizar_y_enviar_documento(doc_id: int, payload: EnviarDocumentoCorreoRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()

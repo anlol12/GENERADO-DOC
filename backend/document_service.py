@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 MENSAJE_BLOQUEADO = "Este documento ya fue terminado y está bloqueado. Solicita permiso al administrador para volver a modificarlo."
 
 
+# Quita el bloqueo por envío y cualquier solicitud de edición pendiente
 def _limpiar_bloqueo(doc: Documento) -> None:
     doc.bloqueado_por_envio = False
     doc.solicitud_edicion_pendiente = False
@@ -16,11 +17,13 @@ def _limpiar_bloqueo(doc: Documento) -> None:
     doc.respuesta_admin_edicion = None
 
 
+# 403 si el usuario no es admin, ni dueño del documento, ni es público
 def _autorizar_acceso_documento(doc: Documento, usuario: Usuario) -> None:
     if usuario.rol != "admin" and doc.assigned_user_id != usuario.id and not doc.published:
         raise HTTPException(status_code=403, detail="No tiene permiso para acceder a este documento")
 
 
+# Actualiza la copia del usuario con los cambios de su plantilla si aún no se completó
 def _sincronizar_copia_plantilla(doc: Documento, db: Session, commit: bool = True) -> bool:
     if not doc.template_id or doc.completado or doc.enviado_en is not None:
         return False
@@ -48,6 +51,7 @@ def _sincronizar_copia_plantilla(doc: Documento, db: Session, commit: bool = Tru
     return True
 
 
+# True si el documento ya se envió o tiene algún campo con valor
 def _tiene_trabajo(doc: Documento) -> bool:
     if doc.enviado_en is not None:
         return True
@@ -58,6 +62,7 @@ def _tiene_trabajo(doc: Documento) -> bool:
     return any(str(v).strip() for v in valores.values()) if isinstance(valores, dict) else False
 
 
+# Copias del usuario derivadas de una plantilla
 def _copias_de_plantilla(db: Session, plantilla: Documento, usuario_id: int) -> list:
     return (
         db.query(Documento)
@@ -71,11 +76,13 @@ def _copias_de_plantilla(db: Session, plantilla: Documento, usuario_id: int) -> 
     )
 
 
+# Elige la copia más avanzada (enviada, con trabajo, vigente, más reciente)
 def _mejor_copia(copias: list) -> Documento:
     return max(copias, key=lambda c: (bool(c.completado or c.enviado_en), _tiene_trabajo(c), not c.revocado_en_origen,
                                       _utc(c.modified_at).timestamp(), c.id))
 
 
+# Fusiona copias duplicadas en la ganadora, conservando valores y solicitudes de acceso
 def _consolidar_copias(db: Session, copias: list) -> Documento:
     ganadora = _mejor_copia(copias)
     for extra in copias:
@@ -97,6 +104,7 @@ def _consolidar_copias(db: Session, copias: list) -> Documento:
     return ganadora
 
 
+# Deja una sola copia por documento y desasigna las plantillas maestras del usuario
 def _documentos_unicos_usuario(db: Session, docs: list) -> list:
     grupos: dict = {}
     for d in docs:
@@ -116,6 +124,7 @@ def _documentos_unicos_usuario(db: Session, docs: list) -> list:
     return resultado
 
 
+# Correo que recibe los documentos terminados: el configurado o el del admin principal
 def _correo_recepcion_documentos(db: Session) -> str:
     config = db.query(ConfiguracionSistema).filter(ConfiguracionSistema.id == 1).first()
     correo = (config.correo_recepcion_docs if config else None) or ""

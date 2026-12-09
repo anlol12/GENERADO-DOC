@@ -19,6 +19,7 @@ import { usePageRects } from '../hooks/usePageRects';
 import type { UserDocItem } from '../components/mis-documentos/types';
 import type { FieldLabel, MappedBox } from '../types/editor';
 
+// Extrae el mensaje de error del backend
 async function readServerError(res: Response): Promise<string> {
   const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
   const detail = typeof body.detail === 'string' ? body.detail : '';
@@ -31,6 +32,7 @@ type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 const AUTOSAVE_MS = 600;
 
 export default function MisDocumentos() {
+  // Vista del usuario: lista sus documentos, llena campos con vista previa en vivo, guarda borrador y envía
   const usuario = useMemo(() => getSessionUser(), []);
 
   const [documents, setDocuments] = useState<UserDocItem[]>([]);
@@ -62,6 +64,8 @@ export default function MisDocumentos() {
   const hostRef = useRef<HTMLDivElement>(null);
   const { pageRects, setPageRects, measurePages } = usePageRects(hostRef, 100);
 
+  // --- Carga de documentos del usuario ---
+  // Carga la lista de documentos asignados
   useEffect(() => {
     if (!usuario?.id) return;
     setLoadingList(true);
@@ -81,6 +85,8 @@ export default function MisDocumentos() {
   }, [usuario?.id]);
 
   const selectedDocId = selectedDoc?.id ?? null;
+  // --- Visor del PDF ---
+  // Renderiza el PDF seleccionado con las cajas de los campos
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -108,6 +114,7 @@ export default function MisDocumentos() {
     };
   }, [docFile, selectedDocId, measurePages, setPageRects]);
 
+  // Pide acceso a un documento que el admin revocó
   async function solicitarAcceso(doc: UserDocItem) {
     try {
       await apiFetch(`/api/usuario/documentos/${encodeURIComponent(doc.id)}/solicitar-acceso`, { method: 'POST' });
@@ -123,6 +130,7 @@ export default function MisDocumentos() {
   const fileAbortRef = useRef<AbortController | null>(null);
   // Al salir de la vista (por ejemplo con Atrás) se cancela la descarga del documento en curso.
   useEffect(() => () => fileAbortRef.current?.abort(), []);
+  // Abre un documento: descarga el PDF y sus valores guardados
   async function handleSelectDocument(doc: UserDocItem) {
     const requestId = ++loadRequestId.current;
     if (selectedDoc && selectedDoc.id !== doc.id) await flushDraft();
@@ -169,6 +177,7 @@ export default function MisDocumentos() {
     }
   }
 
+  // Campos que el usuario debe llenar
   const activeFields = useMemo(() => {
     if (!selectedDoc) return [];
     const fieldBoxes = selectedDoc.boxes.filter((b) => b.kind === 'field');
@@ -181,6 +190,8 @@ export default function MisDocumentos() {
     });
   }, [selectedDoc]);
 
+  // --- Borrador y autoguardado ---
+  // Actualiza un valor del formulario y marca cambios pendientes
   function handleInputChange(field: FieldLabel, rawValue: string) {
     if (readOnly) return;
     const formatted = formatFieldValue(rawValue, field.dataType, field.dashRule);
@@ -188,6 +199,7 @@ export default function MisDocumentos() {
     setFormValues((prev) => ({ ...prev, [field.id]: formatted }));
   }
 
+  // Guarda el borrador en el backend
   const saveDraft = useCallback(async (docId: string, valores: Record<string, string>) => {
     setSaveStatus('saving');
     try {
@@ -209,6 +221,7 @@ export default function MisDocumentos() {
     }
   }, []);
 
+  // Fuerza el guardado pendiente antes de enviar o salir
   async function flushDraft() {
     if (selectedDoc && !readOnly && dirtyRef.current) {
       dirtyRef.current = false;
@@ -217,6 +230,7 @@ export default function MisDocumentos() {
     }
   }
 
+  // Recarga la lista de documentos del usuario
   async function refreshDocuments(opts: { keepSelection?: boolean } = {}) {
     if (!usuario?.id) return;
     const keepSelection = opts.keepSelection ?? true;
@@ -243,6 +257,7 @@ export default function MisDocumentos() {
     }
   }
 
+  // Autoguarda tras una pausa sin escribir
   useEffect(() => {
     if (!selectedDoc || readOnly || !dirtyRef.current) return;
     const docId = selectedDoc.id;
@@ -254,6 +269,7 @@ export default function MisDocumentos() {
     return () => window.clearTimeout(timer);
   }, [formValues, selectedDoc, readOnly, saveDraft]);
 
+  // Vuelve a la lista guardando el borrador
   async function handleBackToList() {
     try {
       await flushDraft();
@@ -274,6 +290,8 @@ export default function MisDocumentos() {
     await refreshDocuments({ keepSelection: false });
   }
 
+  // --- Envío, edición y descarga ---
+  // Verifica que los campos obligatorios estén llenos
   function validateRequired(): boolean {
     if (!selectedDoc) return false;
     const missing = activeFields.filter((field) => !resolveBoxValue({ id: field.id, label: field.name, labelId: field.id } as MappedBox, formValues, selectedDoc.labels).trim());
@@ -282,6 +300,7 @@ export default function MisDocumentos() {
     return missing.length === 0;
   }
 
+  // Guarda, genera el PDF final, lo envía por correo y bloquea el documento
   async function handleSendEmails(e?: React.FormEvent) {
     e?.preventDefault();
     if (!selectedDoc || !usuario?.id || readOnly) return;
@@ -319,6 +338,7 @@ export default function MisDocumentos() {
     }
   }
 
+  // Solicita al admin permiso para editar un documento ya enviado
   async function handleRequestEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedDoc || motivo.trim().length < MIN_MOTIVO) return;
@@ -342,6 +362,7 @@ export default function MisDocumentos() {
     }
   }
 
+  // Descarga el PDF generado del documento
   async function handleDownload(doc: UserDocItem, url = `/api/usuario/documentos/${encodeURIComponent(doc.id)}/descargar`) {
     setDownloadingId(doc.id);
     setErrorNotice('');

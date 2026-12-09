@@ -11,12 +11,14 @@ const Usuarios = lazy(() => import('./pages/Usuarios'));
 const Reportes = lazy(() => import('./pages/Reportes'));
 const Configuracion = lazy(() => import('./pages/Configuracion'));
 
+// Enrutador simple: lee la URL, valida sesión/rol y renderiza la página correspondiente
 interface Route { path: string; search: string }
 
 const readRoute = (): Route => ({ path: window.location.pathname, search: window.location.search });
 const isPublicPath = (path: string) => path === '/' || path === '/login';
 const hasSession = () => !!localStorage.getItem('token') && !!getSessionUser();
 
+// --- Sincronización de ruta y sesión ---
 export default function App() {
   const [route, setRoute] = useState<Route>(readRoute);
   // Fuerza una nueva evaluación de la sesión (token/usuario) en cada navegación o restauración desde caché.
@@ -45,6 +47,7 @@ export default function App() {
     };
   }, []);
 
+  // --- Rutas: públicas, protegidas y de administrador ---
   const { path, search } = route;
   const renderPage = (page: React.ReactNode) => <Suspense fallback={<div className="min-h-screen bg-bg-light" />} >{page}</Suspense>;
   const token = localStorage.getItem('token');

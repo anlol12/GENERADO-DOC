@@ -15,6 +15,7 @@ import type { BoxKind, FieldDataType, DashRule, FieldLabel, DetectedFontInfo, Ma
 /** Reordena `labels` según la primera aparición de cada etiqueta entre las casillas colocadas; las no colocadas conservan su sitio. */
 function syncLabelOrder(labels: FieldLabel[], boxes: MappedBox[]): FieldLabel[] {
   const order: FieldLabel[] = [];
+  // Editor de plantillas (admin): carga un PDF, coloca cajas y etiquetas sobre él y guarda el mapeo en el servidor
   for (const box of boxes) {
     if (box.kind !== 'field') continue;
     const label = labels.find((l) => l.id === box.labelId || l.name === box.label);
@@ -65,6 +66,8 @@ export default function AdminEditor() {
     editorStateRef.current = { pageRects, liveValues };
   }, [pageRects, liveValues]);
 
+  // --- Estado del editor y render del PDF ---
+  // Avisa al cerrar la pestaña si hay cambios sin guardar
   useEffect(() => {
     if (!isDirty) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -75,6 +78,7 @@ export default function AdminEditor() {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isDirty]);
 
+  // Renderiza las páginas del PDF en el contenedor y mide sus rectángulos
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -121,6 +125,7 @@ export default function AdminEditor() {
     };
   }, [file, measurePages, setPageRects]);
 
+  // Carga la plantilla indicada en la URL (?doc=ID) y su archivo, cancelable
   useEffect(() => {
     const idFromUrl = new URLSearchParams(window.location.search).get('doc');
     if (!idFromUrl) return;
@@ -167,6 +172,7 @@ export default function AdminEditor() {
   }, []);
 
   const selected =boxes.find((b) => b.id === selectedId) ?? null;
+  // Cajas a mostrar; en vista previa se ajustan al texto de ejemplo
   const displayBoxes = useMemo(() => {
     if (viewMode !== 'live') return boxes;
     return boxes.map((box) => (box.kind === 'field' ? adaptBoxDimensions(box, pageRects, liveValues) : box));
@@ -174,6 +180,7 @@ export default function AdminEditor() {
   const activeLabel = labels.find((l) => l.id === activeLabelId) ?? null;
   const hasSignatureLabel = labels.some((l) => l.id === 'firma' || l.dataType === 'signature');
 
+  // Etiquetas que ya tienen una caja colocada
   const placedLabels = useMemo(() => {
     const fieldBoxes = boxes.filter((b) => b.kind === 'field');
     if (fieldBoxes.length === 0) return [];
@@ -181,6 +188,8 @@ export default function AdminEditor() {
     return labels.filter((l) => usedIds.has(l.id) || usedIds.has(l.name));
   }, [boxes, labels]);
 
+  // --- Archivo, guardado y salida ---
+  // Sube un PDF nuevo y crea la plantilla
   async function handleFile(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -219,6 +228,7 @@ export default function AdminEditor() {
     }
   }
 
+  // Sale del documento (confirma si hay cambios sin guardar)
   function handleExitDocument() {
     if (isDirty && !window.confirm('Hay cambios sin guardar. ¿Deseas salir sin guardar?')) return;
     window.history.pushState({}, '', '/admin/documentos');
@@ -226,6 +236,7 @@ export default function AdminEditor() {
     window.scrollTo(0, 0);
   }
 
+  // Guarda nombre, etiquetas, cajas y fuentes en el backend
   async function handleSaveTemplate() {
     if (!file) return;
     setSaving(true);
@@ -259,6 +270,7 @@ export default function AdminEditor() {
     }
   }
 
+  // Edición del nombre del documento
   function startEditingName() {
     setTempDocName(docName);
     setIsEditingName(true);
@@ -273,6 +285,7 @@ export default function AdminEditor() {
     setIsEditingName(false);
   }
 
+  // Restaura la etiqueta de firma por defecto
   function restoreSignatureLabel() {
     if (hasSignatureLabel) return;
     setLabels((prev) => [prev[0], SIGNATURE_LABEL, ...prev.slice(1)]);
@@ -281,6 +294,8 @@ export default function AdminEditor() {
     setIsDirty(true);
   }
 
+  // --- Etiquetas ---
+  // Agrega una etiqueta nueva
   function addLabel() {
     const name = newLabel.trim();
     if (!name) return;
@@ -299,6 +314,7 @@ export default function AdminEditor() {
     setIsDirty(true);
   }
 
+  // Actualiza la configuración de una etiqueta (tipo, formato, fuente)
   function updateLabelConfig(id: string, changes: Partial<FieldLabel>) {
     setIsDirty(true);
     setLabels((prev) =>
@@ -327,6 +343,7 @@ export default function AdminEditor() {
     );
   }
 
+  // Elimina una etiqueta y sus cajas
   function removeLabel(id: string) {
     if (id === 'firma') return;
     const removedLabel = labels.find((label) => label.id === id);
@@ -346,12 +363,15 @@ export default function AdminEditor() {
     });
   }
 
+  // Aplica el formato al valor de prueba en la vista previa
   function handleLiveInputChange(box: MappedBox, rawInput: string) {
     const formatted = formatFieldValue(rawInput, box.dataType, box.dashRule);
     setLiveValues((prev) => ({ ...prev, [box.id]: formatted }));
 
   }
 
+  // --- Cajas sobre el PDF ---
+  // Coloca una caja o firma en las coordenadas de la página
   function placeBox(page: number, x: number, y: number) {
     if (boxKind === 'field' && !activeLabel) {
       setNotice('Selecciona o crea una etiqueta antes de colocar una caja.');
@@ -389,6 +409,7 @@ export default function AdminEditor() {
     setSelectedId(box.id);
   }
 
+  // Actualiza posición, tamaño o estilo de una caja
   const updateBox = useCallback((id: string, changes: Partial<MappedBox>) => {
     setIsDirty(true);
     setBoxes((prev) =>
@@ -403,6 +424,7 @@ export default function AdminEditor() {
     );
   }, []);
 
+  // Elimina una caja
   const deleteBox = useCallback((id: string) => {
     setIsDirty(true);
     setBoxes((prev) => {
@@ -433,6 +455,7 @@ export default function AdminEditor() {
     setSelectedId((cur) => (cur === id ? null : cur));
   }, []);
 
+  // Cambia el orden de un campo y sincroniza las etiquetas
   function moveFieldBox(id: string, direction: -1 | 1) {
     const fieldIdx = boxes.flatMap((b, i) => (b.kind === 'field' ? [i] : []));
     const pos = fieldIdx.findIndex((i) => boxes[i].id === id);
@@ -445,6 +468,8 @@ export default function AdminEditor() {
     setIsDirty(true);
   }
 
+  // --- Exportación JSON ---
+  // Datos del mapeo que se guardan en el backend
   const exportData = useMemo(
     () => ({
       document: { name: docName, type: file ? isPdf(file) : null },
@@ -471,6 +496,7 @@ export default function AdminEditor() {
   );
   const json = useMemo(() => JSON.stringify(exportData, null, 2), [exportData]);
 
+  // Copia el JSON al portapapeles
   async function copyJson() {
     try {
       await navigator.clipboard.writeText(json);

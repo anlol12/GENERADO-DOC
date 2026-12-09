@@ -9,6 +9,7 @@ import { apiFetch } from '../utils/api';
 import { documentFormat } from '../utils/pdf';
 import { getSessionUser } from '../utils/session';
 
+// Crea la copia de trabajo desde la plantilla y abre Mis Documentos
 async function startFromTemplate(templateId: string, signal: AbortSignal): Promise<void> {
   const usuario = getSessionUser();
   if (!usuario?.id) throw new Error('Tu sesión expiró. Inicia sesión nuevamente.');
@@ -17,8 +18,10 @@ async function startFromTemplate(templateId: string, signal: AbortSignal): Promi
   window.location.assign(`/mis-documentos?doc=${encodeURIComponent(data.id)}`);
 }
 
+// Galería de plantillas publicadas con buscador; al elegir una se inicia el documento
 export default function Inicio() {
   const [docs, setDocs] = useState<DocItem[]>([]);
+  // Galería de plantillas publicadas con buscador; al elegir una se inicia el documento
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -69,6 +72,7 @@ export default function Inicio() {
     };
   }, []);
 
+  // Inicia el documento elegido evitando clics dobles
   async function openDocument(id: string) {
     if (starting) return;
     const controller = new AbortController();

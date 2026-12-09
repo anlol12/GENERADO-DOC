@@ -45,6 +45,8 @@ def _separar_trabajo(db: Session, doc: Documento) -> None:
     doc.revocado_en_origen = False
 
 
+# --- Plantillas: consulta ---
+# Admin: lista todas las plantillas
 @router.get("/api/documentos")
 def listar_documentos(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     docs = (
@@ -61,6 +63,7 @@ def listar_documentos(db: Session = Depends(get_db), admin: Usuario = Depends(ad
     return [serialize_doc(d, db, include_schema=False, users_by_id=users) for d in docs]
 
 
+# Plantillas publicadas visibles para cualquier usuario
 @router.get("/api/documentos/publicos")
 def listar_documentos_publicos(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     docs = (
@@ -73,6 +76,7 @@ def listar_documentos_publicos(db: Session = Depends(get_db), usuario: Usuario =
     return [serialize_doc(d, db, include_schema=False, users_by_id=users, requester=usuario) for d in docs]
 
 
+# Devuelve un documento si el usuario tiene acceso
 @router.get("/api/documentos/{doc_id}")
 def obtener_documento(doc_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -83,6 +87,7 @@ def obtener_documento(doc_id: int, db: Session = Depends(get_db), usuario: Usuar
     return serialize_doc(doc, db, include_schema=True, requester=usuario)
 
 
+# Descarga el archivo original de la plantilla
 @router.get("/api/documentos/{doc_id}/archivo")
 def descargar_archivo_plantilla(doc_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -102,6 +107,8 @@ def descargar_archivo_plantilla(doc_id: int, db: Session = Depends(get_db), usua
     return FileResponse(path=file_path, media_type=media_type, filename=nombre_pdf(doc.file_name))
 
 
+# --- Plantillas: alta, edición y borrado ---
+# Sube un PDF/DOCX (convierte Word a PDF) y crea la plantilla
 @router.post("/api/documentos", status_code=status.HTTP_201_CREATED)
 async def subir_documento(
     file: UploadFile = File(...),
@@ -154,6 +161,7 @@ async def subir_documento(
     return serialize_doc(nuevo, db, include_schema=True)
 
 
+# Guarda cajas, etiquetas y fuentes del editor
 @router.put("/api/documentos/{doc_id}")
 def guardar_cambios_documento(
     doc_id: int,
@@ -176,6 +184,7 @@ def guardar_cambios_documento(
     return serialize_doc(doc, db, include_schema=True)
 
 
+# Publica la plantilla o la asigna/revoca a un usuario
 @router.patch("/api/documentos/{doc_id}/publicar")
 def publicar_o_asignar_documento(
     doc_id: int,
@@ -252,6 +261,7 @@ def publicar_o_asignar_documento(
     return serialize_doc(doc, db, include_schema=False)
 
 
+# Elimina la plantilla y su archivo
 @router.delete("/api/documentos/{doc_id}")
 def eliminar_documento(doc_id: int, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()

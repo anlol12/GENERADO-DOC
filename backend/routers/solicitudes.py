@@ -12,6 +12,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
+# --- Solicitudes de acceso ---
+# Usuario: pide acceso a un documento que le fue revocado
 @router.post("/api/usuario/documentos/{doc_id}/solicitar-acceso")
 def solicitar_acceso_documento(doc_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     copia = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -29,6 +31,7 @@ def solicitar_acceso_documento(doc_id: int, db: Session = Depends(get_db), usuar
     return serialize_doc(copia, db, include_schema=True)
 
 
+# Admin: lista solicitudes de acceso pendientes
 @router.get("/api/admin/solicitudes-acceso")
 def listar_solicitudes_acceso(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     rows = db.query(Documento).filter(Documento.acceso_solicitado == True, Documento.revocado_en_origen == True).order_by(Documento.acceso_solicitado_en.desc(), Documento.id.desc()).all()
@@ -43,6 +46,7 @@ def listar_solicitudes_acceso(db: Session = Depends(get_db), admin: Usuario = De
     return resultado
 
 
+# Admin: aprueba o rechaza una solicitud de acceso
 @router.patch("/api/admin/solicitudes-acceso/{doc_id}/resolver")
 def resolver_solicitud_acceso(doc_id: int, payload: ResolverSolicitudAccesoRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     copia = db.query(Documento).filter(Documento.id == doc_id, Documento.acceso_solicitado == True, Documento.revocado_en_origen == True).first()
@@ -58,6 +62,8 @@ def resolver_solicitud_acceso(doc_id: int, payload: ResolverSolicitudAccesoReque
     return serialize_doc(copia, db, include_schema=True)
 
 
+# --- Solicitudes de edición ---
+# Usuario: pide permiso para editar un documento ya enviado
 @router.post("/api/usuario/documentos/{doc_id}/solicitar-edicion")
 def solicitar_edicion_documento(doc_id: int, payload: SolicitarEdicionRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id).first()
@@ -79,6 +85,7 @@ def solicitar_edicion_documento(doc_id: int, payload: SolicitarEdicionRequest, d
     return serialize_doc(doc, db, include_schema=True)
 
 
+# Admin: lista solicitudes de edición pendientes
 @router.get("/api/admin/solicitudes-edicion")
 def listar_solicitudes_edicion(db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     rows = db.query(Documento).filter(Documento.solicitud_edicion_pendiente == True).order_by(Documento.solicitud_edicion_en.desc(), Documento.id.desc()).all()
@@ -93,6 +100,7 @@ def listar_solicitudes_edicion(db: Session = Depends(get_db), admin: Usuario = D
     return resultado
 
 
+# Admin: aprueba (desbloquea) o rechaza una solicitud de edición
 @router.patch("/api/admin/solicitudes-edicion/{doc_id}/resolver")
 def resolver_solicitud_edicion(doc_id: int, payload: ResolverSolicitudEdicionRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     doc = db.query(Documento).filter(Documento.id == doc_id, Documento.solicitud_edicion_pendiente == True).first()

@@ -12,6 +12,7 @@ from typing import Optional
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+# Valida el JWT y devuelve el usuario activo, sin revisar si su contraseña venció
 def usuario_sin_validar_vencimiento(credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme), db: Session = Depends(get_db)):
     if not credentials:
         raise HTTPException(status_code=401, detail="Autenticación requerida")
@@ -28,12 +29,14 @@ def usuario_sin_validar_vencimiento(credentials: Optional[HTTPAuthorizationCrede
     return usuario
 
 
+# Usuario autenticado; bloquea con 403 si su contraseña superó la vigencia
 def usuario_actual(usuario: Usuario = Depends(usuario_sin_validar_vencimiento)):
     if _password_vencida(usuario):
         raise HTTPException(status_code=403, detail="Tu contrase\u00f1a ha vencido. Debes actualizarla para continuar.")
     return usuario
 
 
+# Exige rol administrador
 def administrador_actual(usuario: Usuario = Depends(usuario_actual)):
     if usuario.rol != "admin":
         raise HTTPException(status_code=403, detail="Se requiere rol de administrador")
@@ -43,6 +46,7 @@ def administrador_actual(usuario: Usuario = Depends(usuario_actual)):
 DIAS_VIGENCIA_PASSWORD = 180
 
 
+# True si la contraseña tiene 180 días o más sin actualizarse
 def _password_vencida(usuario: Usuario) -> bool:
     fecha = usuario.password_actualizada_en
     if fecha is None:

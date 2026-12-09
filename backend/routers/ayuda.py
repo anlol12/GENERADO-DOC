@@ -21,6 +21,8 @@ TICKET_PRIORIDADES = {"baja", "media", "alta", "urgente"}
 TICKET_ESTADOS = {"abierto", "en_revision", "resuelto", "cerrado"}
 
 
+# --- Tickets de ayuda ---
+# Serializa un ticket para el frontend
 def _ticket_json(ticket: TicketAyuda) -> dict:
     def iso(value):
         if value is None: return None
@@ -34,6 +36,7 @@ def _ticket_json(ticket: TicketAyuda) -> dict:
             "fecha_actualizacion": iso(ticket.fecha_actualizacion)}
 
 
+# El usuario crea un ticket de ayuda
 @router.post("/api/ayuda/tickets", status_code=201)
 def crear_ticket_ayuda(payload: CrearTicketRequest, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     if payload.categoria not in TICKET_CATEGORIAS or payload.prioridad not in TICKET_PRIORIDADES:
@@ -62,12 +65,14 @@ def crear_ticket_ayuda(payload: CrearTicketRequest, db: Session = Depends(get_db
     return _ticket_json(ticket)
 
 
+# Lista los tickets de un usuario
 @router.get("/api/ayuda/tickets/usuario/{usuario_id}")
 def listar_tickets_usuario(usuario_id: int, db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
     if usuario.id != usuario_id and usuario.rol != "admin": raise HTTPException(status_code=403, detail="No tiene permiso para consultar estos tickets.")
     return [_ticket_json(t) for t in db.query(TicketAyuda).filter(TicketAyuda.usuario_id == usuario_id).order_by(TicketAyuda.fecha_creacion.desc()).all()]
 
 
+# Admin: lista tickets filtrando por estado y prioridad
 @router.get("/api/admin/ayuda/tickets")
 def listar_tickets_admin(estado: Optional[str] = None, prioridad: Optional[str] = None, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     q = db.query(TicketAyuda)
@@ -80,6 +85,7 @@ def listar_tickets_admin(estado: Optional[str] = None, prioridad: Optional[str] 
     return [_ticket_json(t) for t in q.order_by(TicketAyuda.fecha_creacion.desc()).all()]
 
 
+# Admin: cambia estado, prioridad o respuesta de un ticket
 @router.patch("/api/admin/ayuda/tickets/{ticket_id}")
 def actualizar_ticket_admin(ticket_id: int, payload: ActualizarTicketRequest, db: Session = Depends(get_db), admin: Usuario = Depends(administrador_actual)):
     ticket = db.query(TicketAyuda).filter(TicketAyuda.id == ticket_id).first()

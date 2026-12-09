@@ -3,6 +3,7 @@ import fitz
 from fastapi import HTTPException
 
 
+# Relación entre píxeles del editor y puntos del PDF
 EDITOR_PX_POR_PT = 1.5
 
 
@@ -12,6 +13,7 @@ MIN_FONT_PT = 2.0
 FUENTE_UNICODE = "uni"
 
 
+# Inserta texto en la caja reduciendo la fuente hasta que quepa; 422 si no cabe ni al mínimo
 def _insertar_texto_ajustado(page, rect, text: str, font_max: float, font_name: str = "helv", field_name: str = "campo", rotate: int = 0, probe_doc=None):
     size = max(float(font_max) / EDITOR_PX_POR_PT, MIN_FONT_PT)
     owns_probe = probe_doc is None
@@ -39,6 +41,7 @@ def _insertar_texto_ajustado(page, rect, text: str, font_max: float, font_name: 
     raise HTTPException(status_code=422, detail=f"El texto del campo '{field_name}' no cabe en su caja.")
 
 
+# Convierte coordenadas en % a puntos reales y estampa textos, parches blancos y firmas sobre el PDF
 def estampar_pdf(template_path: str, output_path: str, boxes: list, valores: dict) -> None:
     pdf = fitz.open(template_path)
     probe_doc = fitz.open()
@@ -65,6 +68,7 @@ def estampar_pdf(template_path: str, output_path: str, boxes: list, valores: dic
             value = value if isinstance(value, str) else str(value or "")
             is_patch = box.get("kind") == "patch"
 
+            # Firma: inserta la imagen base64 validando que sea una imagen real
             if box.get("dataType") == "signature":
                 if not value:
                     continue
@@ -79,6 +83,7 @@ def estampar_pdf(template_path: str, output_path: str, boxes: list, valores: dic
                 page.insert_image(rect, stream=img_bytes, keep_proportion=True, rotate=(360 - page.rotation) % 360)
                 continue
 
+            # Texto/parche: el parche tapa con blanco y escribe el valor (o el texto original); elige la fuente según la familia
             text = value.strip() or (box.get("text", "") if is_patch else "")
             if is_patch:
                 page.draw_rect(rect, color=None, fill=(1, 1, 1), overlay=True)

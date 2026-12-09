@@ -10,16 +10,19 @@ import { CONNECTION_ERROR } from '../components/login/shared';
 import type { LoginResponse } from '../components/login/shared';
 import { API_URL, apiFetch, rawApiFetch } from '../utils/api';
 
+// Guarda la sesión y redirige: admin al resumen, usuario al inicio
 function enterApp(session: LoginResponse) {
   localStorage.setItem('token', session.access_token);
   localStorage.setItem('usuario', JSON.stringify(session.usuario));
   window.location.assign(session.usuario.rol === 'admin' ? '/resumen' : '/inicio');
 }
 
+// POST JSON sin sesión (login y recuperación)
 function postJson(path: string, body: unknown, headers: Record<string, string> = {}) {
   return rawApiFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
 
+// Pantalla de acceso: login, primer admin, recuperación y cambio de contraseña vencida
 export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,17 +38,20 @@ export default function Login() {
   const [expired, setExpired] = useState(() => new URLSearchParams(window.location.search).get('expired') === '1');
   const [pendingSession, setPendingSession] = useState<LoginResponse | null>(null);
 
+  // Consulta si el sistema necesita crear el primer administrador
   useEffect(() => {
     apiFetch<{ needs_setup: boolean }>('/api/auth/setup-status', { signal: AbortSignal.timeout(10000) })
       .then((data) => setNeedsSetup(data.needs_setup))
       .catch(() => setStatusFailed(true));
   }, [statusAttempt]);
 
+  // Reintenta la consulta de estado del sistema
   function retryStatus() {
     setStatusFailed(false);
     setStatusAttempt((attempt) => attempt + 1);
   }
 
+  // Ejecuta una petición con indicador de ocupado y error de conexión
   async function submit(request: () => Promise<void>) {
     setBusy(true);
     try { await request(); }
@@ -53,6 +59,7 @@ export default function Login() {
     finally { setBusy(false); }
   }
 
+  // Inicia sesión; maneja contraseña vencida
   function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -71,6 +78,7 @@ export default function Login() {
     });
   }
 
+  // Crea el primer administrador
   function handleSetup(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -87,6 +95,7 @@ export default function Login() {
     });
   }
 
+  // Cambia la contraseña vencida y entra a la app
   function handleExpiredPassword(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -110,6 +119,7 @@ export default function Login() {
     });
   }
 
+  // Sale del flujo de recuperación
   function exitRecovery(passwordChanged: boolean) {
     setRecovering(false);
     setError(null);

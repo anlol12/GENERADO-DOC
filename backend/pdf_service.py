@@ -13,12 +13,14 @@ logger = logging.getLogger(__name__)
 CONVERSION_TIMEOUT_S = 120
 
 
+# Nombre de descarga siempre con extensión .pdf
 def nombre_pdf(file_name: str) -> str:
     """Nombre de descarga: un .docx convertido se sirve siempre como .pdf."""
     base, ext = os.path.splitext(file_name or "documento")
     return f"{base or 'documento'}.pdf" if ext.lower() != ".pdf" else file_name
 
 
+# Localiza el ejecutable de LibreOffice en el PATH o en rutas típicas
 def _buscar_soffice() -> str | None:
     for nombre in ("soffice", "libreoffice"):
         ruta = shutil.which(nombre)
@@ -31,6 +33,7 @@ def _buscar_soffice() -> str | None:
     return next((c for c in candidatas if os.path.isfile(c)), None)
 
 
+# Convierte con LibreOffice en modo headless; True si generó el PDF
 def _con_libreoffice(origen: str, destino: str, carpeta: str) -> bool:
     soffice = _buscar_soffice()
     if not soffice:
@@ -48,6 +51,7 @@ def _con_libreoffice(origen: str, destino: str, carpeta: str) -> bool:
     return os.path.isfile(destino) and os.path.getsize(destino) > 0
 
 
+# Alternativa: convierte con Word vía docx2pdf
 def _con_docx2pdf(origen: str, destino: str) -> bool:
     try:
         from docx2pdf import convert  # requiere Microsoft Word instalado
@@ -58,6 +62,7 @@ def _con_docx2pdf(origen: str, destino: str) -> bool:
     return os.path.isfile(destino) and os.path.getsize(destino) > 0
 
 
+# Valida que sea .docx y lo convierte a PDF; 503 si no hay conversor disponible
 def convertir_docx_a_pdf(contenido: bytes) -> bytes:
     """Convierte un .docx a PDF conservando márgenes y tablas (LibreOffice, o Word vía docx2pdf)."""
     try:
@@ -80,6 +85,7 @@ def convertir_docx_a_pdf(contenido: bytes) -> bytes:
         detail="No se pudo convertir el documento Word a PDF. Instala LibreOffice en el servidor o sube el archivo en PDF.",
     )
 
+# Ejecuta el estampado y borra el PDF parcial si algo falla
 def generar_pdf_seguro(stamper, template_path, output_path, boxes, values):
     try:
         stamper(template_path, output_path, boxes, values)

@@ -18,18 +18,21 @@ interface PendingAction {
   message: string;
 }
 
+// Arma la confirmación para cambiar el rol
 function roleAction(user: AdminUsuario): PendingAction {
   return user.rol === 'admin'
     ? { user, patch: { rol: 'usuario' }, title: 'Cambiar rol a Usuario', message: `¿Seguro que deseas cambiar a ${user.nombre_completo} al rol de Usuario? Perderá el control de administración del sistema.` }
     : { user, patch: { rol: 'admin' }, title: 'Ascender a Administrador', message: `¿Seguro que deseas ascender a ${user.nombre_completo} al rol de Administrador? Tendrá control total del sistema.` };
 }
 
+// Arma la confirmación para activar/desactivar
 function statusAction(user: AdminUsuario): PendingAction {
   return user.activo
     ? { user, patch: { activo: false }, title: 'Desactivar usuario', message: `¿Seguro que deseas desactivar a ${user.nombre_completo}? No podrá iniciar sesión hasta que se active de nuevo.` }
     : { user, patch: { activo: true }, title: 'Activar usuario', message: `¿Seguro que deseas activar a ${user.nombre_completo}? Podrá volver a iniciar sesión${user.rol === 'admin' ? ' con control total del sistema' : ''}.` };
 }
 
+// Gestión de usuarios (admin): invitar, cambiar rol y activar/desactivar
 export default function Usuarios() {
   const currentUserId = useMemo<number | null>(() => {
     try { return JSON.parse(localStorage.getItem('usuario') || 'null')?.id ?? null; } catch { return null; }
@@ -45,15 +48,18 @@ export default function Usuarios() {
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(EMPTY_FORM);
   const [inviteNotice, setInviteNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  // --- Invitación de usuarios ---
   function openInvite() {
     setForm(EMPTY_FORM);
     setError('');
     setInviteNotice(null);
     setOpen(true);
   }
+  // Carga la lista de usuarios
   const load = () => apiFetch<AdminUsuario[]>('/api/admin/usuarios').then(setUsers).catch((e: Error) => setError(e.message)).finally(() => setLoading(false));
   useEffect(() => { void load(); }, []);
   const filtered = useMemo(() => users.filter(u => `${u.nombre_completo} ${u.email}`.toLowerCase().includes(search.toLowerCase())), [users, search]);
+  // Crea un usuario
   async function create(e: FormEvent) {
     e.preventDefault(); setError(''); setBusy(true);
     try {
@@ -65,10 +71,12 @@ export default function Usuarios() {
     }
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   }
+  // Pide confirmación antes de cambiar rol o estado
   function askConfirmation(action: PendingAction) {
     setActionError('');
     setPending(action);
   }
+  // Aplica el cambio confirmado
   async function confirmAction() {
     if (!pending || sending) return;
     const { user, patch } = pending;

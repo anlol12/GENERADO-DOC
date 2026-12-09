@@ -6,6 +6,7 @@ from security import hash_password, verify_password
 from sqlalchemy.orm import Session
 
 
+# Datos públicos del usuario que se devuelven al frontend
 def _usuario_json(usuario: Usuario) -> dict:
     return {"id": usuario.id, "nombre_completo": usuario.nombre_completo, "email": usuario.email,
             "rol": usuario.rol, "activo": bool(usuario.activo)}
@@ -14,12 +15,14 @@ def _usuario_json(usuario: Usuario) -> dict:
 PATRON_CORREO = r"[^@\s]+@[^@\s]+\.[^@\s]+"
 
 
+# Asigna la nueva contraseña y reinicia la fecha de vigencia si realmente cambió
 def _asignar_password(usuario: Usuario, nueva: str) -> None:
     if not verify_password(nueva, usuario.password_hash):
         usuario.password_actualizada_en = datetime.now(timezone.utc)
     usuario.password_hash = hash_password(nueva)
 
 
+# Cambia el correo y arrastra el de notificación si eran el mismo
 def _asignar_email(usuario: Usuario, nuevo: str) -> None:
     if usuario.correo_notificacion == usuario.email:
         usuario.correo_notificacion = nuevo
@@ -38,6 +41,7 @@ AVISO_PASSWORD_VENCIDA = (
 )
 
 
+# Envía el aviso de contraseña vencida (los fallos SMTP solo se registran)
 def _avisar_password_vencida(destinatario: str) -> None:
     try:
         email_service.send_email(destinatario, "Aviso de seguridad: Tu contraseña de 6 meses ha vencido",
@@ -47,13 +51,16 @@ def _avisar_password_vencida(destinatario: str) -> None:
         logger.exception("Fallo SMTP al avisar contraseña vencida")
 
 
+# Evita que dos peticiones dejen al sistema sin administradores activos
 _lock_administradores = threading.Lock()
 
 
+# Cantidad de administradores activos
 def _admins_activos(db: Session) -> int:
     return db.query(Usuario).filter(Usuario.rol == "admin", Usuario.activo == True).count()
 
 
+# Envía las credenciales iniciales al usuario nuevo; False si no hay SMTP o falla
 def _enviar_invitacion(destino: str, nombre: str, email: str, password: str) -> bool:
     if not email_service.host:
         return False
