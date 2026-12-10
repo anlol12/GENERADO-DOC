@@ -97,12 +97,17 @@ export default function MisDocumentos() {
     if (!docFile || !selectedDocId) return;
 
     let cancelled = false;
+    let settleTimer: number | undefined;
     const mount = document.createElement('div');
     host.appendChild(mount);
 
     (async () => {
       try {
-        await renderPdfPages(docFile, mount, () => cancelled, PDF_SCALE);        if (!cancelled) measurePages();
+        await renderPdfPages(docFile, mount, () => cancelled, PDF_SCALE, undefined, () => { if (!cancelled) measurePages(); });
+        if (cancelled) return;
+        measurePages();
+        // Re-cálculo corto de estabilización tras terminar el renderizado
+        settleTimer = window.setTimeout(() => { if (!cancelled) measurePages(); }, 150);
       } catch (err) {
         console.error(err);
       }
@@ -110,6 +115,7 @@ export default function MisDocumentos() {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(settleTimer);
       mount.remove();
     };
   }, [docFile, selectedDocId, measurePages, setPageRects]);

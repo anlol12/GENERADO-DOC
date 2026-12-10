@@ -179,6 +179,12 @@ def guardar_cambios_documento(
     doc.detected_fonts_json = json.dumps(payload.detected_fonts, ensure_ascii=False)
     doc.modified_at = datetime.now(timezone.utc)
 
+    # Propaga el nuevo esquema a las copias aún editables; sus valores_json no se tocan
+    if doc.template_id is None:
+        db.flush()
+        for copia in db.query(Documento).filter(Documento.template_id == doc.id).all():
+            _sincronizar_copia_plantilla(copia, db, commit=False)
+
     db.commit()
     db.refresh(doc)
     return serialize_doc(doc, db, include_schema=True)

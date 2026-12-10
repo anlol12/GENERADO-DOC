@@ -9,6 +9,7 @@ export async function renderPdfPages(
   isCancelled: () => boolean,
   scale: number,
   onPage?: (page: pdfjsLib.PDFPageProxy) => Promise<void> | void,
+  onPageRendered?: () => void,
 ): Promise<void> {
   const data = new Uint8Array(await file.arrayBuffer());
   const loadingTask = pdfjsLib.getDocument({ data });
@@ -43,6 +44,7 @@ export async function renderPdfPages(
         viewport,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       }).promise;
+      if (onPageRendered) requestAnimationFrame(onPageRendered);
     }
   } finally {
     await loadingTask.destroy().catch(() => undefined);

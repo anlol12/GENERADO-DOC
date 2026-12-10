@@ -101,6 +101,7 @@ def iniciar_documento_desde_plantilla(
         db.commit()
         db.refresh(copia)
 
+    _sincronizar_copia_plantilla(copia, db)
     item = serialize_doc(copia, db, include_schema=True)
     item["visto"] = True
     return item
