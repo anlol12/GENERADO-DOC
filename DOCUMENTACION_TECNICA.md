@@ -189,12 +189,7 @@ ProjectPrueba/
 │       └── utils/
 │           └── api.ts, formatDate.ts, formatFieldValue.ts, pdf.ts,
 │               relativeTime.ts, renderPdfPages.ts, session.ts
-└── instalador/                   (excluido de git, se distribuye aparte)
-    ├── .gitattributes
-    ├── iniciar.bat
-    ├── iniciar.sh
-    ├── INSTRUCCIONES.md
-    └── setup_env.py
+└── arrancar.py                   Instalación y arranque automático multiplataforma
 ```
 
 No existe `backend/services/`: los módulos de servicio están en la raíz de `backend/`.
@@ -688,7 +683,7 @@ Estos controles son de interfaz. La autorización real sigue siendo la del servi
 ### 8.1 Requisitos
 
 - **Python 3.10 o superior.**
-- **Node.js 22.13 o superior** recomendado. Vite 8 exige `^20.19.0 || >=22.12.0` y `pdfjs-dist` declara `>=22.13.0`. Los scripts del instalador mencionan "18+", que no es suficiente.
+- **Node.js 22.13 o superior** recomendado. Vite 8 exige `^20.19.0 || >=22.12.0` y `pdfjs-dist` declara `>=22.13.0`.
 - **LibreOffice** instalado en el servidor, necesario para subir plantillas `.docx`. Se localiza en el `PATH` (`soffice`, `libreoffice`) o en las rutas habituales (`C:\Program Files\LibreOffice`, `/usr/bin/soffice`, `/Applications/LibreOffice.app`). Sin él, subir un `.docx` responde 503 (a menos que haya Microsoft Word y `docx2pdf`); los PDF funcionan igual.
 - Opcional: una cuenta SMTP con STARTTLS.
 
@@ -724,18 +719,20 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 ### 8.3 Arranque automático
 
-`instalador/` está en `.gitignore`: un `git clone` no lo incluye. Copie la carpeta en la raíz del proyecto.
+El script `arrancar.py`, en la raíz del proyecto, instala lo necesario y levanta ambos servidores. Solo usa la biblioteca estándar de Python.
 
-- **Windows:** doble clic en `instalador\iniciar.bat`.
-- **Linux / macOS:** `bash instalador/iniciar.sh`
+- **Windows:** `python arrancar.py`
+- **Linux / macOS:** `python3 arrancar.py`
 
 El script:
 
-1. Comprueba que existan Python y npm.
-2. Ejecuta `setup_env.py`: crea los `.env` desde los ejemplos (sin sobrescribir) y genera `SECRET_KEY` si está vacía.
-3. Crea `backend/venv` si falta e instala las dependencias.
-4. Ejecuta `npm install` solo si falta `frontend/node_modules`.
-5. Arranca el backend (puerto 8000, `--reload`) y el frontend (puerto 5173).
+1. Valida que Python sea 3.9 o superior y que `npm` esté disponible.
+2. Localiza la carpeta del backend (la que contiene `main.py`, por defecto `backend/`).
+3. Crea `backend/.env` y `frontend/.env` desde sus `.env.example`, sin sobrescribir archivos existentes.
+4. Genera automáticamente una `SECRET_KEY` segura (`secrets.token_urlsafe`) en `backend/.env` si falta, está vacía, es un valor de ejemplo o tiene menos de 32 caracteres.
+5. Crea `backend/uploads/plantillas` y `backend/uploads/generados`, crea `backend/venv` si falta e instala `requirements.txt`.
+6. Ejecuta `npm install` solo si falta `frontend/node_modules`.
+7. Levanta de forma simultánea Uvicorn (puerto 8000, `--reload`) y Vite (puerto 5173, `--strictPort`). `Ctrl+C` detiene ambos procesos.
 
 ### 8.4 Arranque manual
 
@@ -814,5 +811,4 @@ Observaciones sobre el código actual.
 
 ### Consistencia
 
-- `instalador/INSTRUCCIONES.md` describe usuarios de demostración que el código no crea.
 - No se encontraron llamadas desde `frontend/src` a `POST /api/reportes`.
