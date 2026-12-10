@@ -1,4 +1,4 @@
-# Documentación Técnica: Generador y Estampador de Documentos
+# Documentación Técnica: Generador de Documentos
 
 ## Contenido
 
